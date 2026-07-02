@@ -32,6 +32,21 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(analysis.instrument, "Harfe")
         self.assertEqual(analysis.output_name, "Mein Heimatland - Harfe - 2. Stimme")
 
+    def test_normalizes_flugelhorn_variants(self) -> None:
+        for variant in ["Flugelhorn", "Fligelhorn", "Fluegelhorn", "Flügelhorn"]:
+            text = f"Abendrot Polka\n{variant} 1\n"
+            analysis = RuleBasedExtractor().analyze_text(text, default_title="Abendrot Polka")
+            self.assertEqual(analysis.instrument, "Flügelhorn 1")
+            self.assertEqual(analysis.output_name, "Abendrot Polka - Flügelhorn 1 - Unbekannt")
+
+    def test_uses_filename_as_title_when_no_title_found(self) -> None:
+        text = "\nFlügelhorn 1\n"
+        analysis = RuleBasedExtractor().analyze_text(text, default_title="Abendrot Polka")
+
+        self.assertEqual(analysis.title, "Abendrot Polka")
+        self.assertEqual(analysis.instrument, "Flügelhorn 1")
+        self.assertEqual(analysis.output_name, "Abendrot Polka - Flügelhorn 1 - Unbekannt")
+
 
 if __name__ == "__main__":
     unittest.main()

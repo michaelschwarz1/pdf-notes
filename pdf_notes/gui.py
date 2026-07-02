@@ -19,6 +19,7 @@ class PdfNotesApp:
         self.ocr_if_empty = tk.BooleanVar(value=True)
         self.export_format = tk.StringVar(value="pdf")
         self.custom_instruments = tk.StringVar(value="")
+        self.group_by_instrument = tk.BooleanVar(value=False)
         self.status_text = tk.StringVar(value="Bereit")
 
         self._build_ui()
@@ -51,6 +52,13 @@ class PdfNotesApp:
         format_row.pack(fill="x", pady=(0, 10))
         tk.Label(format_row, text="Export-Format", anchor="w").pack(side="left")
         tk.OptionMenu(format_row, self.export_format, "pdf", "png").pack(side="left", padx=(8, 0))
+        tk.Checkbutton(
+            format_row,
+            text="Pro Instrument Ordner erstellen",
+            variable=self.group_by_instrument,
+            onvalue=True,
+            offvalue=False,
+        ).pack(side="left", padx=(16, 0))
 
         tk.Label(frame, text="Optionale Instrumente (kommagetrennt)", anchor="w").pack(fill="x")
         tk.Entry(frame, textvariable=self.custom_instruments).pack(fill="x", pady=(4, 10))
@@ -91,6 +99,7 @@ class PdfNotesApp:
                 export_dir=output_dir,
                 export_format=self.export_format.get(),
                 custom_instruments=custom_instruments,
+                group_by_instrument=self.group_by_instrument.get(),
             )
         except Exception as exc:  # pragma: no cover - UI path
             messagebox.showerror("Fehler", str(exc))

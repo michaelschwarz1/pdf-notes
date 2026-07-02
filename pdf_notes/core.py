@@ -31,6 +31,19 @@ COMMON_INSTRUMENT_WORDS = {
     "basson",
 }
 
+INSTRUMENT_VARIANTS = {
+    "flugelhorn": "Flügelhorn",
+    "fligelhorn": "Flügelhorn",
+    "fluegelhorn": "Flügelhorn",
+    "flügelhorn": "Flügelhorn",
+    "fliigelhorn": "Flügelhorn",
+    "fliigelhor": "Flügelhorn",
+    "flügelhor": "Flügelhorn",
+    "flote": "Flöte",
+    "fleute": "Flöte",
+    "flöte": "Flöte",
+}
+
 COMMON_NON_INSTRUMENT_WORDS = {
     "mein",
     "heimatland",
@@ -68,9 +81,9 @@ class RuleBasedExtractor:
             if self._normalize_token(token)
         ]
 
-    def analyze_text(self, text: str, page_number: int = 1) -> PageAnalysis:
+    def analyze_text(self, text: str, page_number: int = 1, default_title: str | None = None) -> PageAnalysis:
         lines = [line.strip() for line in text.splitlines() if line.strip()]
-        title = self._extract_title(lines)
+        title = self._extract_title(lines, default_title=default_title)
         instrument = self._extract_instrument(lines, title=title)
         voice = self._extract_voice(lines)
         output_name = build_output_name(title, instrument, voice)
@@ -83,7 +96,7 @@ class RuleBasedExtractor:
             raw_text=text,
         )
 
-    def _extract_title(self, lines: List[str]) -> str:
+    def _extract_title(self, lines: List[str], default_title: str | None = None) -> str:
         candidates = []
         for line in lines:
             if self._looks_like_metadata(line):
@@ -92,6 +105,11 @@ class RuleBasedExtractor:
                 candidates.append(self._clean_value(line))
         if candidates:
             return candidates[0]
+        if default_title:
+            return self._clean_value(default_title)
+        for line in lines:
+            if not self._looks_like_metadata(line) and len(re.findall(r"\w+", line)) >= 1:
+                return self._clean_value(line)
         if lines:
             return self._clean_value(lines[0])
         return "Unbekanntes Werk"
@@ -100,8 +118,9 @@ class RuleBasedExtractor:
         for line in lines:
             if self._should_ignore_for_instrument(line, title):
                 continue
-            if self._looks_like_instrument_line(line):
-                return self._clean_value(line)
+            normalized_instrument = self._normalize_instrument_line(line)
+            if normalized_instrument:
+                return normalized_instrument
         return "Unbekannt"
 
     def _extract_voice(self, lines: List[str]) -> str:
@@ -118,6 +137,8 @@ class RuleBasedExtractor:
             return True
         if self._looks_like_page_label(line):
             return True
+        if self._is_list_row(line):
+            return True
         if title and self._normalize_token(title) == self._normalize_token(line):
             return True
         return False
@@ -126,6 +147,8 @@ class RuleBasedExtractor:
         if self._is_voice_line(line):
             return True
         if self._looks_like_page_label(line):
+            return True
+        if self._is_list_row(line):
             return True
         if self._matches_custom_instrument(line):
             return True
@@ -158,10 +181,60 @@ class RuleBasedExtractor:
                 return True
         return False
 
+    def _normalize_instrument_line(self, line: str) -> str | None:
+        normalized = self._normalize_token(line)
+        if not normalized:
+            return None
+
+        if self._matches_custom_instrument(line):
+            return self._clean_value(line)
+
+        for variant, canonical in INSTRUMENT_VARIANTS.items():
+            if re.search(rf"\b{re.escape(variant)}\b", normalized):
+                number = self._extract_instrument_number(normalized, variant)
+                if number:
+                    return f"{canonical} {number}"
+                return canonical
+
+        if self._matches_known_instrument_words(line):
+            base = self._strip_voice_qualifiers(line)
+            number = self._extract_instrument_number(normalized, line)
+            if number and not re.search(rf"\b{re.escape(number)}\b", base):
+                base = f"{base} {number}"
+            return self._clean_value(base)
+
+        tokens = re.findall(r"[a-zäöüß]+", normalized)
+        if len(tokens) <= 3 and not any(token in COMMON_NON_INSTRUMENT_WORDS for token in tokens):
+            return self._clean_value(line)
+        return None
+
+    def _extract_instrument_number(self, normalized_line: str, variant: str) -> str | None:
+        pattern_before = re.search(rf"\b(\d+)\.?\s*{re.escape(variant)}\b", normalized_line)
+        if pattern_before:
+            return pattern_before.group(1)
+        pattern_after = re.search(rf"\b{re.escape(variant)}\s*(\d+)\b", normalized_line)
+        if pattern_after:
+            return pattern_after.group(1)
+        generic_number = re.search(r"\b(\d+)\b", normalized_line)
+        if generic_number:
+            return generic_number.group(1)
+        return None
+
+    def _strip_voice_qualifiers(self, line: str) -> str:
+        stripped = re.sub(r"\b(stimme|voice|part)\b.*$", "", line, flags=re.I).strip()
+        return re.sub(r"[\-–:]$", "", stripped).strip()
+
+    def _is_list_row(self, line: str) -> bool:
+        lowered = line.lower()
+        return bool(re.search(r"^\s*\d+\s*x\s*|\d+\s*x\s+.*in\s+\w+", lowered))
+
     def _matches_known_instrument_words(self, line: str) -> bool:
         lowered = line.lower()
         for instrument in COMMON_INSTRUMENT_WORDS:
             if re.search(rf"\b{re.escape(instrument)}\b", lowered):
+                return True
+        for variant in INSTRUMENT_VARIANTS:
+            if re.search(rf"\b{re.escape(variant)}\b", lowered):
                 return True
         return False
 
@@ -174,7 +247,27 @@ class RuleBasedExtractor:
         return bool(re.search(r"\b(seite|page|p\.?\s*\d+)\b", lowered))
 
     def _normalize_token(self, value: str) -> str:
-        return re.sub(r"[^a-zäöüß0-9]+", " ", value.lower()).strip()
+        normal = re.sub(r"[^a-zäöüß0-9]+", " ", value.lower()).strip()
+        return self._apply_ocr_corrections(normal)
+
+    def _apply_ocr_corrections(self, value: str) -> str:
+        if not value:
+            return value
+        corrections = {
+            "fliigelhorn": "flugelhorn",
+            "fliigelhor": "flugelhorn",
+            "flügelhor": "flugelhorn",
+            "flügelhorm": "flugelhorn",
+            "flügelhornn": "flugelhorn",
+            "fluegelhor": "flugelhorn",
+            "fluegelhornn": "flugelhorn",
+            "flugelhorm": "flugelhorn",
+            "flugelhornn": "flugelhorn",
+        }
+        for typo, fix in corrections.items():
+            if typo in value:
+                value = value.replace(typo, fix)
+        return value
 
     def _clean_value(self, value: str) -> str:
         cleaned = re.sub(r"\s+", " ", value).strip(" -\t")
@@ -218,6 +311,7 @@ def extract_from_pdf(
     export_dir: str | Path | None = None,
     export_format: str = "pdf",
     custom_instruments: Sequence[str] | None = None,
+    group_by_instrument: bool = False,
 ) -> List[PageAnalysis]:
     try:
         import fitz  # type: ignore
@@ -226,6 +320,7 @@ def extract_from_pdf(
 
     document = fitz.open(pdf_path)
     extractor = RuleBasedExtractor(custom_instruments=custom_instruments)
+    default_title = Path(pdf_path).stem
     analyses: List[PageAnalysis] = []
     export_root = Path(export_dir) if export_dir else None
     if export_root is not None:
@@ -237,12 +332,17 @@ def extract_from_pdf(
         text = page.get_text("text") or ""
         if ocr_if_empty and not text.strip():
             text = ocr_page(page)
-        analysis = extractor.analyze_text(text, page_number=index)
+        analysis = extractor.analyze_text(text, page_number=index, default_title=default_title)
         analyses.append(analysis)
 
         if export_root is not None:
             extension = "png" if str(export_format).lower() == "png" else "pdf"
-            export_path = export_root / f"{analysis.output_name}.{extension}"
+            export_folder = export_root
+            if group_by_instrument and analysis.instrument and analysis.instrument != "Unbekannt":
+                instrument_folder = _sanitize_component(analysis.instrument, default=analysis.instrument)
+                export_folder = export_root / instrument_folder
+                export_folder.mkdir(parents=True, exist_ok=True)
+            export_path = export_folder / f"{analysis.output_name}.{extension}"
             if extension == "png":
                 export_page_as_png(page, export_path)
             else:
