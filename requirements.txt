@@ -1,0 +1,5 @@
+pymupdf>=1.24.0
+pillow>=10.0.0
+pytesseract>=0.11.0
+opencv-python>=4.10.0
+paddleocr>=3.7.0
