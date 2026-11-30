@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
@@ -21,6 +22,9 @@ log = logging.getLogger(__name__)
 
 PROJECT_TESSDATA = Path(__file__).resolve().parent.parent / "tessdata"
 WANTED_LANGUAGES = ("deu", "eng")
+
+# In der gepackten .exe (PyInstaller) liegen Tesseract und die Sprachmodelle im Entpackordner.
+BUNDLE_DIR: Optional[Path] = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else None  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,8 @@ _CONFIG: Optional[OcrConfig] = None
 def _find_tesseract_binary() -> Optional[str]:
     if pytesseract is None:
         return None
+    if BUNDLE_DIR and (BUNDLE_DIR / "tesseract" / "tesseract.exe").exists():
+        return str(BUNDLE_DIR / "tesseract" / "tesseract.exe")
     candidate = pytesseract.pytesseract.tesseract_cmd
     if candidate and os.path.exists(candidate):
         return candidate
@@ -74,6 +80,8 @@ def _find_tessdata() -> Optional[str]:
     explicit = os.environ.get("PDF_NOTES_TESSDATA")
     if explicit:
         return explicit
+    if BUNDLE_DIR and (BUNDLE_DIR / "tessdata" / "deu.traineddata").exists():
+        return str(BUNDLE_DIR / "tessdata")
     if (PROJECT_TESSDATA / "deu.traineddata").exists():
         return str(PROJECT_TESSDATA)
     return os.environ.get("TESSDATA_PREFIX")

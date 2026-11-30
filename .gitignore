@@ -4,3 +4,8 @@ tmp_exports_pdf
 tmp_exports_png
 __pycache__/
 tessdata/
+.venv-build/
+build/
+dist/
+packaging/_vendor/
+example-files

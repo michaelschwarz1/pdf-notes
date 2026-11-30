@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 import tkinter as tk
 import tkinter.filedialog as filedialog
@@ -34,7 +35,8 @@ class PdfNotesApp:
         self.root.title("PDF Notes Extractor")
         self.root.geometry("900x720")
 
-        self.output_dir = tk.StringVar(value=str(Path.cwd() / "exports"))
+        base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()  # .exe: daneben
+        self.output_dir = tk.StringVar(value=str(base / "exports"))
         self.ocr_if_empty = tk.BooleanVar(value=True)
         self.export_format = tk.StringVar(value="pdf")
         self.custom_instruments = tk.StringVar(value="")

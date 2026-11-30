@@ -27,6 +27,22 @@ python -m pdf_notes
   Erkennung, nicht aus dem Dateinamen. Kombinierbar mit **Ordner pro Instrument**:
   `Export-Ordner/Mein Heimatland/Klarinette/Mein Heimatland - Klarinette in B - 2. Stimme.pdf`
 
+## Windows-Programm (.exe) bauen
+
+```bash
+python build_exe.py
+```
+
+Ergebnis: `dist/PDF-Notes.exe` (rund 65 MB). Die Datei enthält Python, alle Pakete, Tesseract und die
+Sprachmodelle. Nutzer müssen nichts installieren. Der Exportordner liegt standardmäßig neben der `.exe`.
+
+Das Skript legt eine eigene Build-Umgebung (`.venv-build`) an und übernimmt aus der Tesseract-Installation
+nur die DLLs, die `tesseract.exe` tatsächlich lädt. Danach testet es die fertige `.exe` mit leerem `PATH`
+an einem Beispiel-PDF aus `example-files/`. Voraussetzung auf dem Build-Rechner: Python und Tesseract.
+
+Lizenzhinweis: PyMuPDF steht unter der AGPL, Tesseract unter Apache 2.0 (Lizenztext liegt im Paket).
+Wer die `.exe` weitergibt, muss den Quellcode dieses Programms zugänglich machen.
+
 ## Wie die Erkennung funktioniert
 
 1. **Nur der Kopfbereich** (obere 22 % der Seite) wird per OCR gelesen, inklusive der Position jedes Worts.
