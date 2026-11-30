@@ -176,6 +176,12 @@ class PartLabelTests(unittest.TestCase):
         self.check("Baryton Saxophon / Es", "Baritonsaxophon", "Es")
         self.check("Kleine Trommel", "Kleine Trommel")
 
+    def test_first_named_instrument_wins(self):
+        # Flötenstimme mit Wechsel auf Piccolo; ein alleinstehendes "Piccolo" bleibt Piccolo.
+        self.check("Flute & C Piccolo", "Flöte")
+        self.check("Piccolo", "Piccolo")
+        self.check("Eb Alto Clarinet", "Altklarinette", "Es")  # gleicher Anfang: längerer Name
+
     def test_ocr_errors(self):
         self.check("2. Fliigelhorn / B", "Flügelhorn", "B", "2")
         self.check("3. T rompete / B", "Trompete", "B", "3")

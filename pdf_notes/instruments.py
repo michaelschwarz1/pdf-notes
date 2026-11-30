@@ -160,9 +160,12 @@ def find_instrument(text: str) -> Optional[Tuple[str, float, int, int]]:
 
     Prüft Fenster aus 1-3 benachbarten Wörtern, damit getrennte Schreibweisen
     ("Alt-Sax.", "T rompete") ebenso passen. Liefert (Name, Score, Start, Ende).
+
+    Bei gleich gutem Treffer gewinnt das zuerst genannte Instrument ("Flute & C Piccolo" ist die
+    Flötenstimme mit Wechsel auf Piccolo), bei gleichem Anfang der längere Name ("Bass Clarinet").
     """
     tokens = list(_WORD_RE.finditer(text))
-    best: Optional[Tuple[float, int, str, int, int]] = None
+    best: Optional[Tuple[float, int, str, int, int]] = None  # (Score, Länge, Name, Start, Ende)
     for i in range(len(tokens)):
         for n in (1, 2, 3):
             window = tokens[i : i + n]
@@ -173,7 +176,8 @@ def find_instrument(text: str) -> Optional[Tuple[str, float, int, int]]:
             joined = fold("".join(t.group() for t in window))
             for alias, canon in ALIASES:
                 score = _similarity(joined, alias)
-                if score and (best is None or (score, len(alias)) > (best[0], best[1])):
+                start = window[0].start()
+                if score and (best is None or (score, -start, len(alias)) > (best[0], -best[3], best[1])):
                     best = (score, len(alias), canon, window[0].start(), window[-1].end())
     if best is None:
         return None
