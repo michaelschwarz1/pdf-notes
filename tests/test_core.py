@@ -64,11 +64,11 @@ EXPECTED = {
     "Aben_48": "Bariton in B",
     "Aben_49": "Posaune | 1",
     "Aben_50": "Posaune | 1",
-    "Aben_51": "Posaune | 1",
+    "Aben_51": "Posaune in B | 1",
     "Aben_52": "Posaune | 2",
-    "Aben_53": "Posaune | 2",
+    "Aben_53": "Posaune in B | 2",
     "Aben_54": "Posaune | 3",
-    "Aben_55": "Posaune | 3",
+    "Aben_55": "Posaune in B | 3",
     "Aben_56": "Tuba | 1",
     "Aben_57": "Tuba | 1",
     "Aben_58": "Tuba in Es",
@@ -197,6 +197,23 @@ class PartLabelTests(unittest.TestCase):
         self.assertEqual((label.display_instrument, label.page), ("Bariton (Violinschlüssel)", 2))
         self.assertEqual(parse_part_label("TUBA in Bb Treble Clef").display_instrument, "Tuba in B (Violinschlüssel)")
         self.assertLess(parse_part_label("Bb Cornet Trio with Band").score, 0.75)  # Untertitel, keine Stimme
+
+    def test_roman_numerals(self):
+        self.check("Trumpet III", "Trompete", "", "3")
+        self.check("Trumpet II in Bb", "Trompete", "B", "2")
+        self.check("II. Posaune", "Posaune", "", "2")
+        self.check("Horn I in F", "Horn", "F", "1")
+        self.check("Trompete I/II", "Trompete", "", "1+2")
+        self.check("Posaune 1 in B", "Posaune", "B", "1")  # Stimmnummer vor der Stimmung
+        self.assertIsNone(parse_part_label("I Got Rhythm"))
+
+    def test_solo_variants(self):
+        for text in ["Solo Flügelhorn", "Soloflügelhorn", "Solo-Flgh.", "Flügelhorn Solo", "SOLO FLÜGELHORN"]:
+            label = parse_part_label(text)
+            self.assertEqual(label.display_instrument, "Solo-Flügelhorn", text)
+            self.assertEqual(label.instrument, "Flügelhorn", text)  # gleicher Instrumentenordner
+        self.assertEqual(parse_part_label("1. Flgh. / B").display_instrument, "Flügelhorn in B")
+        self.assertFalse(parse_part_label("Flügelhorn 1").solo)
 
     def test_non_labels(self):
         for text in ["Mein Heimatland, Marsch", "von Milo Srajber", "ca. 108", "Solo 3", "Marsch"]:

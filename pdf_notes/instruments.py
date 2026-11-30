@@ -24,7 +24,7 @@ CATALOG: Dict[str, Sequence[str]] = {
     "Tenorsaxophon": ["Tenorsaxophon", "Tenorsaxofon", "Tenor-Sax", "Tenor Saxophone", "Tenor Sax"],
     "Baritonsaxophon": ["Baritonsaxophon", "Barytonsaxophon", "Baritonsaxofon", "Bariton-Sax", "Baryton-Sax",
                         "Baritone Saxophone", "Baritone Sax"],
-    "Flügelhorn": ["Flügelhorn", "Fluegelhorn"],
+    "Flügelhorn": ["Flügelhorn", "Fluegelhorn", "Flgh", "Flghn"],
     "Bassflügelhorn": ["Bassflügelhorn"],
     "Trompete": ["Trompete", "Trumpet", "Trumpets"],
     "Basstrompete": ["Basstrompete"],
@@ -166,10 +166,16 @@ _CLEFS = [
 ]
 
 
+_ROMAN = {"I": "1", "II": "2", "III": "3", "IV": "4", "V": "5", "VI": "6", "VII": "7", "VIII": "8"}
+# Nur alleinstehende Großbuchstaben-Gruppen: "Trumpet III", "II. Posaune", "Trompete I/II".
+_ROMAN_RE = re.compile(r"(?<![A-Za-z])(VIII|VII|VI|IV|V|III|II|I)(?![A-Za-z])")
+
+
 def _normalize(text: str) -> str:
     text = re.sub(r"\([^)]*\)?", " ", text)  # "(Bassflügelhorn /B)" ist nur ein Zusatz
     text = re.sub(r"\b[Il](st)\b", r"1\1", text)  # OCR liest "1st" oft als "Ist"
-    return re.sub(r"\b([A-G])[>♭]", r"\1b", text)  # "E♭" bzw. OCR "E>" -> "Eb"
+    text = re.sub(r"\b([A-G])[>♭]", r"\1b", text)  # "E♭" bzw. OCR "E>" -> "Eb"
+    return _ROMAN_RE.sub(lambda m: _ROMAN[m.group(1)], text)  # römische Stimmnummern -> Ziffern
 
 
 def parse_part_label(text: str) -> Optional[PartLabel]:
@@ -189,6 +195,7 @@ def parse_part_label(text: str) -> Optional[PartLabel]:
             cleaned = pattern.sub(" ", cleaned)
             break
 
+    cleaned = re.sub(r"\bsolo(?=[A-Za-zÄÖÜäöü])", "Solo ", cleaned, flags=re.I)  # "Soloflügelhorn"
     solo = bool(re.search(r"\bsolo\b", cleaned, re.I))
     cleaned = re.sub(r"\bsolo\b", " ", cleaned, flags=re.I)
 
@@ -204,10 +211,11 @@ def parse_part_label(text: str) -> Optional[PartLabel]:
         tuning = TUNINGS[prefix.group(1)]
         before = before[: prefix.start()]
     else:
-        suffix = re.match(rf"\s*(?:in\b|/|-)?\s*({_TUNING_RE})(?![A-Za-z])", after)  # "in Bb", "/ B", "/F"
+        # "in Bb", "/ B", "/F" – auch mit Stimmnummer dazwischen: "Trumpet 2 in Bb"
+        suffix = re.match(rf"\.?\s*(\d\.?)?\s*(?:in\b|/|-)?\s*({_TUNING_RE})(?![A-Za-z])", after)  # "Flgh. / B"
         if suffix:
-            tuning = TUNINGS[suffix.group(1)]
-            after = after[suffix.end() :]
+            tuning = TUNINGS[suffix.group(2)]
+            after = " " + (suffix.group(1) or "") + after[suffix.end() :]
 
     voices: List[str] = []
     for digit in re.findall(r"(?<!\d)([1-9])(?!\d)", before + " " + after[:12]):
