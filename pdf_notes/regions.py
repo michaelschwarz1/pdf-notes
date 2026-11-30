@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 from .instruments import fold, parse_part_label
 from .layout import GENRES, Phrase, group_phrases
@@ -32,7 +32,8 @@ class Region:
 
 def _title_like(phrases: Sequence[Phrase]) -> List[Phrase]:
     """Große, gut lesbare Textzeilen, die keine Stimmbezeichnung sind."""
-    texts = [p for p in phrases if p.letters >= 4 and p.conf >= 60]
+    # Titel sind kurz; lange Zeilen sind Liedtext oder Fließtext.
+    texts = [p for p in phrases if 4 <= p.letters <= 40 and p.conf >= 60]
     if not texts:
         return []
     tallest = max(p.height for p in texts)
@@ -49,8 +50,12 @@ def _title_key(text: str) -> str:
     return fold(" ".join(word for word in text.split() if word.lower().strip(",.") not in GENRES))
 
 
-def repeated_titles(phrases: Sequence[Phrase]) -> List[Phrase]:
-    """Die größte Gruppe gleichlautender Titelzeilen (mindestens zwei), sonst leer."""
+def repeated_titles(phrases: Sequence[Phrase], height: Optional[float] = None) -> List[Phrase]:
+    """Die größte Gruppe gleichlautender Titelzeilen (mindestens zwei), sonst leer.
+
+    Mit ``height`` (Seitenhöhe) muss das erste Vorkommen oben stehen: Die erste Stimme einer Seite beginnt
+    oben, wiederholte Anweisungen ("Fine") oder Liedzeilen stehen dagegen mitten in den Noten.
+    """
     candidates = _title_like(phrases)
     best: List[Phrase] = []
     for phrase in candidates:
@@ -58,7 +63,9 @@ def repeated_titles(phrases: Sequence[Phrase]) -> List[Phrase]:
         group = [p for p in candidates if SequenceMatcher(None, key, _title_key(p.text)).ratio() >= 0.8]
         if len(group) > len(best):
             best = group
-    return best if len(best) >= 2 else []
+    if len(best) < 2 or (height is not None and min(p.y0 for p in best) > 0.2 * height):
+        return []
+    return best
 
 
 def _cluster(values: List[float], min_gap: float) -> List[List[float]]:
@@ -164,7 +171,7 @@ def find_regions(words: Sequence[OcrWord], width: float, height: float,
     lesbaren Anker, damit beim Export kein Teil der Seite verloren geht.
     """
     phrases = group_phrases(list(words))
-    titles = repeated_titles(phrases)
+    titles = repeated_titles(phrases, height)
     labels = side_by_side_labels(phrases, width)
     anchors = titles + labels
     weak = False
