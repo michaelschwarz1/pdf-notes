@@ -6,7 +6,7 @@ import json
 import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 APP_NAME = "PDF-Notes"
 
@@ -52,6 +52,7 @@ class Settings:
     # Erkennung (Phase 4)
     full_pages: bool = False  # ganze Seiten lesen: findet auch Stimmen untereinander
     split_spreads: bool = True  # Doppelseiten (zwei Seiten auf einem Querformat-Blatt) einzeln behandeln
+    renames: Dict[str, str] = field(default_factory=dict)  # Instrumente umbenennen, z. B. Kornett -> Flügelhorn
     # Darstellung: "system" (wie Windows) | "light" | "dark"
     theme: str = "system"
 

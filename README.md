@@ -80,7 +80,8 @@ Die App hat vier Reiter:
 **4. Besetzung**
 - Eine Zeile pro Musiker und Stimme (Name, Instrument, Stimmung, Stimme, Schlüssel, Solo); wer mehrere Stimmen
   spielt, bekommt mehrere Zeilen. Gleichwertige Bezeichnungen werden berücksichtigt (Bass = Tuba,
-  Bariton = Euphonium).
+  Bariton = Euphonium, Kornett = Flügelhorn): Wer Flügelhorn spielt, bekommt die Kornett-Stimme, wenn das Stück
+  keine Flügelhorn-Stimme hat.
 
 **Erweiterte Erkennung** (Reiter 1, optional): „Ganze Seiten lesen" findet auch zwei Stimmen
 untereinander auf einer Seite (z. B. zwei halbseitige Stimmen). Die Analyse dauert dabei etwa doppelt so lange.
@@ -93,6 +94,10 @@ Ist die Teilung nur aus Stimmbezeichnungen erschlossen (kein wiederholter Titel)
   und ordnet sie künftig selbst richtig zu. Gelernt wird nur, was dem Instrumentnamen deutlich ähnelt.
 - Jede Korrektur ist zugleich ein Testfall: `python tools/evaluate_corrections.py` zeigt, wie viele deiner
   Korrekturen die Erkennung inzwischen selbst schafft (mit `--ohne-gelernte` ohne gelernte Schreibweisen).
+
+**Instrumente umbenennen** (Einstellungen): z. B. „Kornett → Flügelhorn“ oder „Bass → Tuba“. Erkannte
+Stimmen tragen dann euren Namen, in der Prüfansicht, in Dateinamen, Ordnern, Metadaten und bei der Besetzung
+(Stimmung und Stimme bleiben: „Baß in Es“ wird „Tuba in Es“). Gilt ab der nächsten Analyse.
 
 Einstellungen (Ordner, Optionen, eigene Instrumente) bleiben über Neustarts erhalten
 (`%APPDATA%\PDF-Notes\settings.json`).

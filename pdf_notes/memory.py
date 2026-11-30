@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional
 
 from . import instruments
 from .cache import words_to_json
-from .instruments import PartLabel, fold, parse_part_label
+from .instruments import PartLabel, fold, parse_part_label, renamed
 
 if TYPE_CHECKING:  # pragma: no cover
     from .core import DocumentResult, PageDecision, PageScan
@@ -39,7 +39,7 @@ def label_to_dict(label: Optional[PartLabel]) -> Optional[dict]:
 def label_from_dict(data: Optional[dict]) -> Optional[PartLabel]:
     if not data:
         return None
-    return PartLabel(data["instrument"], data.get("voice", ""), data.get("tuning", ""), 1.0, "gelernt",
+    return PartLabel(renamed(data["instrument"]), data.get("voice", ""), data.get("tuning", ""), 1.0, "gelernt",
                      data.get("clef", ""), bool(data.get("solo", False)))
 
 

@@ -18,7 +18,7 @@ from .core import (
     CONTINUATION, HEADER_FRACTION, IGNORE, REGION_HEADER_FRACTION, ROSTER, START, DocumentResult, PageAnalysis,
     PageDecision, PageScan, Part, can_rotate, read_page_rotated, replace_scan,
 )
-from .instruments import TUNINGS, PartLabel, instrument_names
+from .instruments import TUNINGS, PartLabel, instrument_names, renamed
 from .program import select_part
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -60,8 +60,8 @@ def canonical_instrument(text: str) -> str:
     text = text.strip()
     for name in instrument_names():
         if name.lower() == text.lower():
-            return name
-    return text
+            return renamed(name)
+    return renamed(text)
 
 
 FILTERS = (("all", "Alle"), ("review", "Zu prüfen"), ("ok", "Erkannt"))

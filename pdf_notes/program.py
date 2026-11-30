@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .export import TabletPages, append_units, unique_path
-from .instruments import CATALOG, PartLabel
+from .instruments import CATALOG, PartLabel, renamed
 from .naming import Naming, instrument_text, part_filename, sanitize, voice_text
 from .reports import compatible, same_instrument
 from .sources import open_document
@@ -58,7 +58,8 @@ class Musician:
 
     @property
     def spec(self) -> PartSpec:
-        return PartSpec(self.instrument, self.tuning, self.voice, self.clef, self.solo)
+        # Eigene Bezeichnungen gelten auch hier: "Kornett" in der Besetzung sucht dann "Flügelhorn".
+        return PartSpec(renamed(self.instrument), self.tuning, self.voice, self.clef, self.solo)
 
     @classmethod
     def from_dict(cls, data: dict) -> Optional["Musician"]:

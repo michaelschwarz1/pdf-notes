@@ -15,8 +15,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from .core import DocumentResult, Part
     from .export import ExportedPart
 
-# Im Blasorchester gleichbedeutend verwendete Bezeichnungen.
-EQUIVALENT = [{"Bass", "Tuba"}, {"Bariton", "Euphonium"}]
+# Im Blasorchester gleichbedeutend verwendete Bezeichnungen. Kornett-Stimmen (v. a. aus amerikanischen und
+# britischen Ausgaben) spielen bei uns die Flügelhörner.
+EQUIVALENT = [{"Bass", "Tuba"}, {"Bariton", "Euphonium"}, {"Kornett", "Flügelhorn"}]
 ROSTER_ENTRY = re.compile(r"^\s*(\d{1,2})\s*[xX×]\s+(.+?)\s*$")
 
 

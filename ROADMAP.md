@@ -83,6 +83,7 @@ Besetzung und Einstellungen als Seitenpanels.
 | **Exportvorschau** | Vor dem Export sehen, welche Dateien in welchen Ordnern entstehen, wer welche Stimmen bekommt und welche Metadaten geschrieben werden; Grundlage: Export erst planen, dann schreiben | M |
 | **Seiten drehen** ✅ | In „Prüfen“ eine ganze Seite mit ↺/↻ um 90° drehen, wenn die automatische Drehungserkennung (Phase 2) danebenliegt; die Seite wird neu gelesen, die Drehung als Korrektur gemerkt und im Export übernommen. Bereiche geteilter Seiten lassen sich nicht drehen | S–M |
 | **Doppelseiten teilen** ✅ | A3-Scans mit zwei Seiten nebeneinander werden zu einzelnen A4-Seiten (Erkennung am leeren Bund, leere Hälften entfallen); besser auf dem Tablet, abschaltbar für den A3-Druck | M |
+| **Instrumente umbenennen** ✅ | Eigene Bezeichnungen (Kornett → Flügelhorn, Bass → Tuba) als Einstellung; Kornett = Flügelhorn zusätzlich fest als gleichwertig bei der Verteilung | S |
 | **Drag & Drop** ✅ | Dateien und Ordner ins Fenster ziehen, in jedem Schritt (`tkinterdnd2` 0.4.3, tkdnd im Build enthalten); während Analyse/Export abgelehnt | S |
 
 ## Später (ferne Zukunft)

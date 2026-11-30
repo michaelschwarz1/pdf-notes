@@ -89,6 +89,22 @@ def add_alias(name: str, canonical: Optional[str] = None) -> None:
         find_instrument.cache_clear()
 
 
+# Eigene Bezeichnungen (Einstellung "Instrumente umbenennen"): erkanntes Instrument -> gewünschter Name,
+# z. B. {"Kornett": "Flügelhorn", "Bass": "Tuba"}. Gilt für jede erkannte Stimme und damit für Prüfansicht,
+# Dateinamen, Ordner, Metadaten und Besetzung.
+RENAMES: Dict[str, str] = {}
+
+
+def set_renames(mapping: Dict[str, str]) -> None:
+    RENAMES.clear()
+    RENAMES.update({k.strip(): v.strip() for k, v in mapping.items() if k.strip() and v.strip() and k.strip() != v.strip()})
+
+
+def renamed(instrument: str) -> str:
+    """Instrumentname nach den eigenen Bezeichnungen (einstufig: "A -> B" und "B -> C" macht A nicht zu C)."""
+    return RENAMES.get(instrument, instrument)
+
+
 def instrument_names() -> List[str]:
     """Alle kanonischen Instrumentnamen (für Auswahllisten)."""
     return sorted({canon for _, canon in ALIASES}, key=str.lower)
@@ -282,4 +298,4 @@ def parse_part_label(text: str) -> Optional[PartLabel]:
     ]
     score = max(0.0, score - 0.1 * len(leftovers))
 
-    return PartLabel(instrument, "+".join(voices), tuning, round(score, 2), text.strip(), clef, solo, page)
+    return PartLabel(renamed(instrument), "+".join(voices), tuning, round(score, 2), text.strip(), clef, solo, page)

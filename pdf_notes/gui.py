@@ -11,7 +11,7 @@ import tkinter.ttk as ttk
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import design, dnd
+from . import design, dnd, instruments
 from .cache import OcrCache
 from .core import DocumentResult, analyze_source, register_instrument
 from .memory import CorrectionMemory
@@ -226,6 +226,7 @@ class PdfNotesApp:
 
         self.memory = memory if memory is not None else CorrectionMemory(config_dir() / "corrections.json")
         self.memory.register_aliases()  # gelernte Schreibweisen gelten sofort
+        instruments.set_renames(self.settings.renames)  # eigene Bezeichnungen (Kornett -> Flügelhorn)
         self.events: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.checked: Dict[str, bool] = {}
         self.sources: Dict[str, Source] = {}
