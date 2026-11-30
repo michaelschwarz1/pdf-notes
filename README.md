@@ -74,6 +74,4 @@ Beispiel-PDFs (131 Seiten). Jede Regeländerung wird gegen diese Daten geprüft.
 
 ## Nächste Schritte
 
-1. Review-Ansicht: Kopf-Ausschnitt und Vorschlag pro Seite anzeigen, vor dem Export korrigieren
-2. Korrekturen als Testdaten speichern (wachsender Prüfdatensatz)
-3. Optional: lokales Vision-Modell (Ollama) nur für Seiten unter der Sicherheitsschwelle
+Siehe [ROADMAP.md](ROADMAP.md).
