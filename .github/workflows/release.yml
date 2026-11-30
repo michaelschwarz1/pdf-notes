@@ -8,7 +8,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: ["feat/release-build"]  # VORÜBERGEHEND zum Testen, vor dem Merge entfernen
   workflow_dispatch:
 
 permissions:
