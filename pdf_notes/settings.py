@@ -48,9 +48,9 @@ class Settings:
     program_name: str = ""
     musician_folders: bool = False
     musician_books: bool = True
-    band: List[dict] = field(default_factory=list)
+    band: List[dict] = field(default_factory=list)  # Besetzung: je Zeile Name, Instrument, Stimmung, Stimme …
     # Erkennung (Phase 4)
-    full_pages: bool = False  # Besetzung: je Zeile Name, Instrument, Stimmung, Stimme …
+    full_pages: bool = False  # ganze Seiten lesen: findet auch Stimmen untereinander
 
 
 def settings_path() -> Path:
