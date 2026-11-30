@@ -38,6 +38,10 @@ Die App hat vier Reiter:
   wiederholten Titeln bzw. Stimmbezeichnungen erkannt und als eigene Bereiche („Seite 3 oben links")
   zugeordnet und zugeschnitten exportiert. Es wird immer die ganze Seite aufgeteilt; ein unlesbares Feld
   erscheint mit ⚠ zur Zuordnung.
+- **Doppelseiten** (zwei Hochformat-Seiten nebeneinander auf einem Querformat-Blatt, z. B. A3-Scans) werden
+  am leeren Streifen in der Mitte erkannt und als „Seite 3 links“ / „Seite 3 rechts“ einzeln zugeordnet und
+  exportiert; eine leere Hälfte entfällt. Die laufende Kopfzeile der rechten Seite („Titel / 1. Horn in F“)
+  bestimmt dabei auch die Stimme der linken. Abschaltbar mit „Doppelseiten teilen“.
 - Bereits gelesene Dateien kommen aus dem Zwischenspeicher und sind in rund einer Sekunde fertig
   (`%LOCALAPPDATA%\PDF-Notes\cache`; erkannt am Dateiinhalt, Umbenennen schadet nicht).
 

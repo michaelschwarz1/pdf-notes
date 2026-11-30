@@ -216,7 +216,12 @@ def analyze_words(words: List[OcrWord], not_label: Optional[Callable[[Phrase], b
             if tuning:
                 label = replace(label, tuning=tuning)
         info.label, info.label_phrase = label, phrase
-        info.running_title = running.get(id(phrase), "")
+
+    # Titel aus der laufenden Kopfzeile, auch wenn sie nicht die Stimme liefert (z. B. weil ein Titel mit
+    # Instrumentnamen sie gerade als Bezeichnung ausschließt): Bevorzugt die gewählte, sonst die oberste.
+    if running:
+        chosen = running.get(id(info.label_phrase)) if info.label_phrase is not None else None
+        info.running_title = chosen or next(running[id(p)] for p in phrases if id(p) in running)
 
     candidates = []
     for phrase in phrases:
@@ -237,6 +242,9 @@ def analyze_words(words: List[OcrWord], not_label: Optional[Callable[[Phrase], b
             continue
         candidates.append(phrase)
     if candidates:
-        title_phrase = max(candidates, key=lambda p: (p.height, -p.y0))
+        # Die größte Zeile, bei ähnlicher Größe die oberste: Tempoangaben ("Ruhig") stehen tiefer und haben
+        # wegen Unterlängen und Verzierung oft eine ebenso große OCR-Box.
+        tallest = max(p.height for p in candidates)
+        title_phrase = min((p for p in candidates if p.height >= 0.8 * tallest), key=lambda p: (p.y0, -p.height))
         info.title = strip_genre(title_phrase.text)
     return info

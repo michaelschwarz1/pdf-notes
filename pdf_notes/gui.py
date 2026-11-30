@@ -213,6 +213,7 @@ class PdfNotesApp:
         self.use_cache = tk.BooleanVar(value=s.use_cache)
         self.correct_photos = tk.BooleanVar(value=s.correct_photos)
         self.full_pages = tk.BooleanVar(value=s.full_pages)
+        self.split_spreads = tk.BooleanVar(value=s.split_spreads)
         self.custom_instruments = tk.StringVar(value=s.custom_instruments)
         self.status_text = tk.StringVar(value="Bereit")
         self.theme_mode = tk.StringVar(value=s.theme if s.theme in ("system", "light", "dark") else "system")
@@ -580,6 +581,11 @@ class PdfNotesApp:
                         style="Card.TCheckbutton").pack(anchor="w")
         ttk.Label(run, text="Findet auch zwei Stimmen untereinander auf einer Seite. Dauert etwa doppelt so lange.",
                   style="Card.Small.TLabel", wraplength=240, justify="left").pack(anchor="w", padx=(22, 0))
+        ttk.Checkbutton(run, text="Doppelseiten teilen", variable=self.split_spreads,
+                        style="Card.TCheckbutton").pack(anchor="w", pady=(10, 0))
+        ttk.Label(run, text="Zwei Seiten nebeneinander auf einem Querformat-Blatt (z. B. A3-Scans) werden zu "
+                            "einzelnen Seiten. Leere Hälften entfallen.",
+                  style="Card.Small.TLabel", wraplength=240, justify="left").pack(anchor="w", padx=(22, 0))
 
         ref = ttk.Frame(side, style="Soft.TFrame", padding=(14, 12))
         ref.pack(fill="x", pady=(16, 0))
@@ -880,6 +886,7 @@ class PdfNotesApp:
             self.sources[key].correct_photos = self.correct_photos.get()
         memory = self.memory.snapshot()  # der Thread liest eine Kopie, die Oberfläche schreibt weiter
         full_pages = self.full_pages.get()
+        split_spreads = self.split_spreads.get()
         self.save_settings()
         self.set_busy(True)
         self.set_progress(0.0)
@@ -903,6 +910,7 @@ class PdfNotesApp:
                 self.post(lambda n=number, s=source: self.status_text.set(f"Stück {n}/{total_pieces}: {s.name}"))
                 try:
                     result = analyze_source(source, use_ocr=use_ocr, cache=cache, full_pages=full_pages,
+                                            split_spreads=split_spreads,
                                             progress=lambda done, total, step, k=key, n=number:
                                             progress(n, k, done, total, step))
                 except Exception as exc:  # pragma: no cover - UI path
@@ -949,6 +957,7 @@ class PdfNotesApp:
         s.use_cache = self.use_cache.get()
         s.correct_photos = self.correct_photos.get()
         s.full_pages = self.full_pages.get()
+        s.split_spreads = self.split_spreads.get()
         s.custom_instruments = self.custom_instruments.get()
         s.theme = self.theme_mode.get()
         e = self.exporter

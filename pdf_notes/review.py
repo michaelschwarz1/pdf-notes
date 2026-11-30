@@ -139,7 +139,7 @@ class ReviewPanel:
         self.tree.heading("zuordnung", text="Zuordnung", anchor="w")
         self.tree.heading("art", text="Erkannt über", anchor="w")
         self.tree.heading("sicherheit", text="Sicherheit", anchor="e")
-        self.tree.column("#0", width=96, stretch=False)
+        self.tree.column("#0", width=124, stretch=False)  # "Seite 12 rechts"
         self.tree.column("zuordnung", width=210, minwidth=150)
         self.tree.column("art", width=130, stretch=False)
         self.tree.column("sicherheit", width=92, stretch=False, anchor="e")

@@ -187,13 +187,12 @@ def append_units(new_document, document, units: Sequence["PageScan"], optimize: 
                 new_page = new_document[-1]
                 new_page.set_rotation((new_page.rotation + unit.rotation) % 360)
         else:
+            # Seite unverändert übernehmen und nur den sichtbaren Bereich (CropBox) setzen, im ungedrehten
+            # Seitenraum; die Drehung der Vorlage bleibt an der Seite. (show_pdf_page mit Ausschnitt lieferte
+            # bei gedrehten Vorlagen – /Rotate 90/270, z. B. A3-Scans – den falschen Bereich.)
             source = document[unit.page_index]
-            clip = _unrotated_clip(source, fitz.Rect(unit.clip))
-            # Im ungedrehten Raum zuschneiden und die Drehung der Vorlage übernehmen: so sieht der
-            # Ausschnitt genauso aus wie auf der Originalseite.
-            page = new_document.new_page(width=clip.width, height=clip.height)
-            page.show_pdf_page(page.rect, document, unit.page_index, clip=clip)
-            page.set_rotation(source.rotation)
+            new_document.insert_pdf(document, from_page=unit.page_index, to_page=unit.page_index)
+            new_document[-1].set_cropbox(_unrotated_clip(source, fitz.Rect(unit.clip)))
 
 
 def export_units_as_pdf(document, units: Sequence["PageScan"], output_path: str | Path,

@@ -15,6 +15,7 @@ from .cache import CacheData, OcrCache, file_key, words_from_json, words_to_json
 from .layout import HeaderInfo, analyze_words, running_header_label
 from .ocr import OcrWord, ocr_words, render_region, staff_lines_horizontal
 from .regions import find_regions, is_multi_part_header
+from .spreads import Spread, find_spread
 from .sources import Source, open_document
 from .export import export_document, export_root, unique_path  # noqa: F401 (Teil der API)
 
@@ -238,11 +239,17 @@ def _progress_counter(progress: Optional[ProgressCallback], total: int, message:
 
 def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
                   progress: Optional[ProgressCallback] = None,
-                  store: Optional[CacheData] = None, full_pages: bool = False) -> List[PageScan]:
-    """Liest Kopfbereiche (und bei Bedarf ganze Seiten). ``store`` wird als Zwischenspeicher ergänzt."""
+                  store: Optional[CacheData] = None, full_pages: bool = False,
+                  split_spreads: bool = True) -> List[PageScan]:
+    """Liest Kopfbereiche (und bei Bedarf ganze Seiten). ``store`` wird als Zwischenspeicher ergänzt.
+
+    ``split_spreads``: Doppelseiten (zwei Hochformat-Seiten auf einem Querformat-Blatt) als linke und
+    rechte Seite behandeln.
+    """
     store = store if store is not None else {}
     count = len(document) if page_limit is None else min(page_limit, len(document))
     indices = list(range(count))
+    spreads = _find_spreads(document, indices, store) if split_spreads else {}
 
     # 1. Kopfbereich aller Seiten lesen.
     headers = _read_regions(
@@ -256,7 +263,9 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
     multi = {i for i in indices if is_multi_part_header(header_infos[i].phrases, document[i].rect.width)}
     if full_pages:  # Option "Ganze Seiten lesen": auch Stimmen untereinander finden
         multi = set(indices)
-    missing = [i for i in indices if i in multi or not (header_infos[i].label or header_infos[i].is_roster)]
+    multi -= set(spreads)  # Doppelseiten werden an der Mitte geteilt, nicht nach Ankern
+    missing = [i for i in indices
+               if i in multi or i in spreads or not (header_infos[i].label or header_infos[i].is_roster)]
     fulls: Dict[int, List[OcrWord]] = {}
     if missing:
         fulls = _read_regions(
@@ -267,6 +276,9 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
     scans: List[PageScan] = []
     for i in indices:
         rect = document[i].rect
+        if i in spreads:
+            scans.extend(_spread_scans(i, rect, spreads[i], fulls[i]))
+            continue
         regions = find_regions(fulls[i], rect.width, rect.height, allow_stacked=full_pages) if i in multi else []
         if not regions:
             full = analyze_words(fulls[i]) if i in fulls else None
@@ -288,6 +300,36 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
         for k in suspects:
             scans[k] = _rotated_scan(document, scans[k], rotations)
             step(1)
+    return scans
+
+
+def _find_spreads(document, indices: List[int], store: CacheData) -> Dict[int, Spread]:
+    """Doppelseiten erkennen; das Ergebnis je Seite kommt in den Zwischenspeicher."""
+    known = store.setdefault("spreads", {})
+    result: Dict[int, Spread] = {}
+    for i in indices:
+        key = str(i)
+        if key not in known:
+            spread = find_spread(document[i])
+            known[key] = spread.to_json() if spread else None
+        spread = Spread.from_json(known[key])
+        if spread is not None:
+            result[i] = spread
+    return result
+
+
+def _spread_scans(index: int, rect, spread: Spread, words: List[OcrWord]) -> List[PageScan]:
+    """Linke und rechte Seite einer Doppelseite; eine leere Hälfte entfällt."""
+    split = rect.width * spread.split
+    halves = (("links", 0.0, split, spread.left_blank), ("rechts", split, rect.width, spread.right_blank))
+    scans = []
+    for name, x0, x1, blank in halves:
+        if blank:
+            continue
+        half = [w for w in words if x0 <= (w.x0 + w.x1) / 2 < x1]
+        header = analyze_words([w for w in half if w.cy < rect.height * HEADER_FRACTION])
+        clip = (rect.x0 + x0, rect.y0, rect.x0 + x1, rect.y1)
+        scans.append(PageScan(header, analyze_words(half), page_index=index, region=name, clip=clip))
     return scans
 
 
@@ -398,7 +440,7 @@ def document_title(scans: Sequence[PageScan], fallback: str) -> str:
     """
     # Die laufende Kopfzeile ("Der Lindenbaum / 1. Horn") ist klein und klar gedruckt, der große
     # Titel dagegen oft verziert oder mit einem Logo verschmolzen: Sie hat Vorrang.
-    titles = [t for t in (s.running_title or s.title for s in scans) if len(fold(t)) >= 3]
+    titles = [s.running_title for s in scans if len(fold(s.running_title)) >= 3] or         [s.title for s in scans if len(fold(s.title)) >= 3]
     if not titles:
         return fallback
     winner = Counter(fold(t) for t in titles).most_common(1)[0][0]
@@ -550,15 +592,32 @@ def has_title(scan: PageScan, title: str, markers: Sequence[str] = ()) -> bool:
     return any(SequenceMatcher(None, p, m).ratio() >= 0.8 for p in phrases for m in markers)
 
 
+def _spread_labels(scans: Sequence[PageScan], title: str, markers: Sequence[str]) -> Dict[int, PartLabel]:
+    """Linke Hälfte einer Doppelseite: Stimme aus der laufenden Kopfzeile der rechten Hälfte.
+
+    Trägt die rechte Hälfte keinen Titel, aber "Titel / Stimme", ist sie Seite 2 derselben Stimme. Die
+    kleine Bezeichnung auf Seite 1 liest die OCR oft falsch, oder eine Stichnote ("25 E-Baß") gewinnt.
+    """
+    result: Dict[int, PartLabel] = {}
+    for k in range(len(scans) - 1):
+        left, right = scans[k], scans[k + 1]
+        if (left.page_index != right.page_index or left.region != "links" or right.region != "rechts"
+                or not right.running_title or right.label is None or has_title(right, title, markers)):
+            continue
+        result[k] = right.label
+    return result
+
+
 def classify_pages(scans: Sequence[PageScan], title: str) -> List[PageDecision]:
     """Automatische Einordnung jeder Seite: neue Stimme, Folgeseite oder Besetzungsliste."""
     decisions: List[PageDecision] = []
     has_current = False  # gibt es eine Stimme, an die eine Folgeseite angehängt werden kann?
     current_label: Optional[PartLabel] = None
     markers = first_page_markers(scans, title)
+    spread_labels = _spread_labels(scans, title, markers)
 
-    for scan in scans:
-        label = scan.label
+    for k, scan in enumerate(scans):
+        label = spread_labels.get(k, scan.label)
         page_has_title = has_title(scan, title, markers)
         if scan.is_roster:
             decision = PageDecision(ROSTER, None, "besetzung", 1.0)
@@ -573,12 +632,13 @@ def classify_pages(scans: Sequence[PageScan], title: str) -> List[PageDecision]:
             # Instrumentname nur mitten in den Noten, kein Titel: eher Stichnote auf einer Folgeseite.
             decision = PageDecision(CONTINUATION, None, "folgeseite", 0.6)
         elif label:
-            confidence = label.score if scan.source == "kopf" else label.score * 0.9
+            from_header = scan.source == "kopf" or k in spread_labels  # geerbt aus der Kopfzeile rechts
+            confidence = label.score if from_header else label.score * 0.9
             if scan.weak_region:
                 confidence *= 0.8  # Teilung nur aus Bezeichnungen untereinander erschlossen
             if label.page > 1 or (not page_has_title and has_current):
                 confidence *= 0.7  # Folgeseite ohne passende erste Seite oder Stimme ohne Titel: prüfen
-            decision = PageDecision(START, label, scan.source, round(confidence, 2))
+            decision = PageDecision(START, label, "kopf" if from_header else scan.source, round(confidence, 2))
         elif has_current and not page_has_title:
             # Weder Stimme noch Stücktitel: zweite/dritte Seite der vorherigen Stimme.
             decision = PageDecision(CONTINUATION, None, "folgeseite", 0.6)
@@ -695,13 +755,14 @@ def analyze_source(
     progress: Optional[ProgressCallback] = None,
     cache: Optional[OcrCache] = None,
     full_pages: bool = False,
+    split_spreads: bool = True,
 ) -> DocumentResult:
     settings = _cache_settings(use_ocr) + (f"|fotos={source.correct_photos}" if source.is_images else "")
     key = file_key(source.paths, settings) if cache else ""
     store = cache.load(key) if cache else {}
     document = open_document(source)
     try:
-        scans = scan_document(document, page_limit, use_ocr, progress, store, full_pages)
+        scans = scan_document(document, page_limit, use_ocr, progress, store, full_pages, split_spreads)
     finally:
         document.close()
     if cache:
