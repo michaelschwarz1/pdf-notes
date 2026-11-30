@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import statistics
 from dataclasses import dataclass, field, replace
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from .instruments import TUNINGS, PartLabel, parse_part_label
 from .ocr import OcrWord
@@ -152,7 +152,9 @@ def _below_credit_label(phrase: Phrase, phrases: List[Phrase]) -> bool:
     return False
 
 
-def analyze_words(words: List[OcrWord]) -> HeaderInfo:
+def analyze_words(words: List[OcrWord], not_label: Optional[Callable[[Phrase], bool]] = None) -> HeaderInfo:
+    """``not_label`` schließt Phrasen als Stimmbezeichnung aus (z. B. den Stücktitel "Lassus Trombone");
+    als Titel bleiben sie möglich."""
     phrases = group_phrases(words)
     info = HeaderInfo(phrases=phrases)
     info.roster = [p.text for p in phrases if ROSTER_LINE.match(p.text)]
@@ -161,7 +163,7 @@ def analyze_words(words: List[OcrWord]) -> HeaderInfo:
 
     found = []
     for phrase in phrases:
-        if phrase.text.lstrip().startswith("("):
+        if phrase.text.lstrip().startswith("(") or (not_label and not_label(phrase)):
             continue
         label = parse_part_label(phrase.text)
         if label is not None and label.score >= 0.75:

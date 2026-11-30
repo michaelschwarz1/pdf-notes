@@ -208,6 +208,18 @@ def _normalize(text: str) -> str:
     return _ROMAN_RE.sub(lambda m: _ROMAN[m.group(1)], text)  # römische Stimmnummern -> Ziffern
 
 
+def foreign_words(text: str) -> List[str]:
+    """Wörter neben dem Instrumentnamen, die in keine Stimmbezeichnung gehören ("Lassus" in "Lassus
+    Trombone"). Leer, wenn kein Instrument vorkommt oder der Text eine reine Bezeichnung ist."""
+    cleaned = _normalize(text)
+    found = find_instrument(cleaned)
+    if found is None:
+        return []
+    rest = cleaned[: found[2]] + " " + cleaned[found[3] :]
+    return [w for w in _WORD_RE.findall(rest)
+            if len(w) >= 3 and w.lower() not in _LABEL_FILLER and w not in TUNINGS and w.lower() != "solo"]
+
+
 def parse_part_label(text: str) -> Optional[PartLabel]:
     """Zerlegt eine Kopfzeile wie "Klarinette in Bb 2", "1.Baß / Es" oder "1st Eb ALTO SAXOPHONE"."""
     cleaned = _normalize(text)

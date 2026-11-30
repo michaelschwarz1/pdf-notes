@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pdf_notes.core import PageScan, build_output_name, build_parts, document_title, export_root
+from pdf_notes.core import (
+    PageScan, build_output_name, build_parts, document_title, drop_title_labels, export_root, title_read_as_label,
+)
 from pdf_notes.gui import find_pdfs
 from pdf_notes.instruments import parse_part_label
 from pdf_notes.layout import HeaderInfo, analyze_words, group_phrases
@@ -246,6 +248,38 @@ class LayoutTests(unittest.TestCase):
     def test_tuning_on_separate_line(self):
         info = analyze_words(words(("Piccolo", 100, 100, 40), ("C", 110, 150, 40)))
         self.assertEqual(info.label.display_instrument, "Piccolo in C")
+
+
+class TitleWithInstrumentTests(unittest.TestCase):
+    """"Lassus Trombone": Der Titel enthält ein Instrument und steht über der echten Bezeichnung."""
+
+    @staticmethod
+    def page(label, index):
+        x, label_words = 100, []
+        for w in label.split():  # Wörter einer Bezeichnung mit kleinem Abstand: eine Phrase
+            label_words.append((w, x, 110, 32))
+            x += 20 * len(w) + 20
+        return PageScan(analyze_words(words(
+            ("Lassus", 700, 40, 55), ("Trombone", 850, 40, 55),
+            *label_words,
+            ("HENRY", 1500, 100, 28), ("FILLMORE", 1650, 100, 28),
+        )), page_index=index)
+
+    def test_title_is_not_a_part(self):
+        labels = ["Oboe", "Bassoon", "1st Trombone", "Tenor Saxophone"]
+        scans = [self.page(label, i) for i, label in enumerate(labels)]
+        self.assertEqual(scans[0].label.instrument, "Posaune")  # ohne Korrektur: Titel gewinnt
+        title = title_read_as_label(scans)
+        self.assertEqual(title, "Lassus Trombone")
+        fixed = drop_title_labels(scans, title)
+        self.assertEqual([s.label.instrument for s in fixed], ["Oboe", "Fagott", "Posaune", "Tenorsaxophon"])
+        self.assertEqual(fixed[2].label.voice, "1")  # "1st Trombone" bleibt die Posaunenstimme
+        self.assertEqual(document_title(fixed, fallback="x"), "Lassus Trombone")
+
+    def test_plain_titles_untouched(self):
+        scans = [PageScan(analyze_words(words(("Abendrot", 700, 40, 55), ("Oboe", 100, 110, 32))))]
+        self.assertEqual(title_read_as_label(scans), "")
+        self.assertIs(drop_title_labels(scans, "Abendrot")[0], scans[0])
 
 
 class RealScanTests(unittest.TestCase):

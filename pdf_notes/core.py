@@ -4,7 +4,7 @@ import os
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -369,6 +369,42 @@ def document_title(scans: Sequence[PageScan], fallback: str) -> str:
     return title
 
 
+def title_read_as_label(scans: Sequence[PageScan]) -> str:
+    """Dieselbe "Stimmbezeichnung" mit fremden Wörtern ("Lassus Trombone") auf mindestens der Hälfte
+    der Seiten ist der Stücktitel. Findet ihn auch, wenn der Dateiname nicht weiterhilft."""
+    texts = [s.header.label_phrase.text for s in scans
+             if s.header.label_phrase is not None and len(fold("".join(instruments.foreign_words(
+                 s.header.label_phrase.text)))) >= 4]
+    if not texts:
+        return ""
+    winner, count = Counter(fold(t) for t in texts).most_common(1)[0]
+    if count < max(2, len(scans) / 2):
+        return ""
+    return _tidy_title(Counter(t for t in texts if fold(t) == winner).most_common(1)[0][0])
+
+
+def drop_title_labels(scans: Sequence[PageScan], title: str) -> List[PageScan]:
+    """Enthält der Stücktitel einen Instrumentnamen ("Lassus Trombone"), wird er sonst auf jeder Seite
+    als Stimmbezeichnung gelesen – er steht ja über der echten ("Oboe"). Solche Seiten werden ohne
+    den Titel als Bezeichnung neu ausgewertet.
+
+    Verglichen wird nur der Titelteil ohne Instrument ("Lassus"): "1st Trombone" bleibt eine Stimme.
+    """
+    rest = fold("".join(instruments.foreign_words(title)))
+    if len(rest) < 4:
+        return list(scans)  # kein Instrument im Titel, oder der Titel ist praktisch nur ein Instrumentname
+
+    def is_title(phrase) -> bool:
+        return _contains_fuzzy(fold(phrase.text), rest, 0.8)
+
+    def redo(info: Optional[HeaderInfo]) -> Optional[HeaderInfo]:
+        if info is None or info.label_phrase is None or not is_title(info.label_phrase):
+            return info
+        return analyze_words([w for p in info.phrases for w in p.words], not_label=is_title)
+
+    return [replace(scan, header=redo(scan.header), full=redo(scan.full)) for scan in scans]
+
+
 def document_composer(scans: Sequence[PageScan]) -> str:
     """Häufigste Komponistenangabe ("von …", unter "Musik:") über alle Seiten."""
     names = [s.composer.strip(" ,.;/") for s in scans if len(fold(s.composer)) >= 4]
@@ -599,7 +635,11 @@ def analyze_source(
         document.close()
     if cache:
         cache.save(key, store)
+    label_title = title_read_as_label(scans)
+    if label_title:  # Titel mit Instrumentnamen: erst die Bezeichnungen richtigstellen, dann den Titel suchen
+        scans = drop_title_labels(scans, label_title)
     title = document_title(scans, fallback=source.name)
+    scans = drop_title_labels(scans, title)
     return DocumentResult(source, scans, title, classify_pages(scans, title), document_composer(scans),
                           file_key(source.paths, "inhalt"))
 
