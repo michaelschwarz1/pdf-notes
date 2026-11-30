@@ -71,7 +71,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_workflow_gleicht_tag_und_version_ab(self):
         workflow = (Path(__file__).parent.parent / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("pdf_notes.version", workflow)
+        self.assertIn("pdf_notes/version.py", workflow)
         self.assertIn("quellcode.zip", workflow)
         self.assertIn("THIRD-PARTY-LICENSES.txt", workflow)
 
