@@ -20,6 +20,13 @@ eine Warnung an, und Umlaute („Flöte", „Flügelhorn") werden deutlich schle
 python -m pdf_notes
 ```
 
+- **Dateien oder ganze Ordner hinzufügen** (optional mit Unterordnern). Die Liste lässt sich per Klick
+  an- und abwählen („Alle"/„Keine", Leertaste für markierte Zeilen). Verarbeitet werden nur die
+  angehakten Dateien. Ein Fehler in einer Datei bricht den Stapel nicht ab.
+- **Ordner pro Stück:** legt den Export unter `Export-Ordner/<Stücktitel>/` ab. Der Titel stammt aus der
+  Erkennung, nicht aus dem Dateinamen. Kombinierbar mit **Ordner pro Instrument**:
+  `Export-Ordner/Mein Heimatland/Klarinette/Mein Heimatland - Klarinette in B - 2. Stimme.pdf`
+
 ## Wie die Erkennung funktioniert
 
 1. **Nur der Kopfbereich** (obere 22 % der Seite) wird per OCR gelesen, inklusive der Position jedes Worts.

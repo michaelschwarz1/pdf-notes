@@ -96,8 +96,15 @@ def build_output_name(title: str, instrument: str, voice: str = "") -> str:
 
 
 def _sanitize_component(value: str, default: str) -> str:
-    cleaned = re.sub(r"[^\wÄÖÜäöüß\-+ .]+", "", value or "").strip(" .")
+    cleaned = re.sub(r"[^\wÄÖÜäöüß\-+ .()'’]+", "", value or "").strip(" .")
     return cleaned or default
+
+
+def _tidy_title(title: str) -> str:
+    """"BUGLER’S HOLIDAY" -> "Bugler’s Holiday"; gemischte Schreibweise bleibt unverändert."""
+    if title.isupper() and len(title) > 3:
+        return " ".join(word[:1] + word[1:].lower() for word in title.split())
+    return title
 
 
 def register_instrument(name: str) -> None:
@@ -193,7 +200,7 @@ def document_title(scans: Sequence[PageScan], fallback: str) -> str:
     if not titles:
         return fallback
     winner = Counter(fold(t) for t in titles).most_common(1)[0][0]
-    return Counter(t for t in titles if fold(t) == winner).most_common(1)[0][0]
+    return _tidy_title(Counter(t for t in titles if fold(t) == winner).most_common(1)[0][0])
 
 
 def _similar(a: str, b: str) -> bool:
@@ -206,28 +213,39 @@ def build_parts(scans: Sequence[PageScan], title: str) -> Tuple[List[PageAnalysi
     seen: Counter = Counter()
     current: Optional[Part] = None
     current_analysis: Optional[PageAnalysis] = None
+    current_label: Optional[PartLabel] = None
+
+    def continue_current(index: int, scan: PageScan, confidence: float) -> None:
+        current.pages.append(index)
+        analyses.append(PageAnalysis(
+            index + 1, title, current_analysis.instrument, current_analysis.voice, current.name,
+            scan.raw_text, confidence, "folgeseite", current_analysis.copy_number, scan.composer,
+        ))
 
     for index, scan in enumerate(scans):
         page_number = index + 1
         label = scan.label
         folder: Optional[str] = None
+        has_current = current is not None and current_analysis is not None and current_analysis.source != "besetzung"
 
         if scan.is_roster:
             analysis = PageAnalysis(page_number, title, "Besetzungsliste", "", "", scan.raw_text, 1.0, "besetzung")
+        elif label and label.page > 1 and has_current and current_label and label.continues(current_label):
+            # Kopfzeile wie "3rd Clarinet - 2": Seite 2 der vorherigen Stimme.
+            continue_current(index, scan, label.score)
+            continue
         elif label:
             confidence = label.score if scan.source == "kopf" else label.score * 0.9
+            if label.page > 1:
+                confidence *= 0.7  # Folgeseite ohne passende erste Seite: bitte prüfen
             analysis = PageAnalysis(
                 page_number, title, label.display_instrument, label.voice, "", scan.raw_text,
                 round(confidence, 2), scan.source, composer=scan.composer,
             )
             folder = label.instrument
-        elif current and current_analysis and current_analysis.source != "besetzung" and not _similar(scan.title, title):
+        elif has_current and not _similar(scan.title, title):
             # Weder Stimme noch Stücktitel: zweite/dritte Seite der vorherigen Stimme.
-            current.pages.append(index)
-            analyses.append(PageAnalysis(
-                page_number, title, current_analysis.instrument, current_analysis.voice, current.name,
-                scan.raw_text, 0.6, "folgeseite", current_analysis.copy_number, scan.composer,
-            ))
+            continue_current(index, scan, 0.6)
             continue
         else:
             analysis = PageAnalysis(page_number, title, "Unbekannt", "", "", scan.raw_text, 0.0, "unbekannt")
@@ -242,6 +260,7 @@ def build_parts(scans: Sequence[PageScan], title: str) -> Tuple[List[PageAnalysi
         analysis.output_name = name
 
         current, current_analysis = Part(name, [index], folder, analysis.copy_number), analysis
+        current_label = label if analysis.source in ("kopf", "seite") else None
         parts.append(current)
         analyses.append(analysis)
     return analyses, parts
@@ -264,6 +283,12 @@ def export_page_as_png(page, output_path: str | Path) -> None:
     import fitz  # type: ignore
 
     page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False).save(output_path)
+
+
+def export_root(export_dir: str | Path, title: str, group_by_title: bool) -> Path:
+    """Zielordner eines Stücks: direkt im Export-Ordner oder in einem Unterordner mit dem Stücktitel."""
+    root = Path(export_dir)
+    return root / _sanitize_component(title, default="Unbekanntes Werk") if group_by_title else root
 
 
 def export_parts(document, parts: Sequence[Part], root: Path, export_format: str = "pdf",
@@ -296,6 +321,7 @@ def extract_from_pdf(
     group_by_instrument: bool = False,
     skip_copies: bool = False,
     progress: Optional[ProgressCallback] = None,
+    group_by_title: bool = False,
 ) -> List[PageAnalysis]:
     try:
         import fitz  # type: ignore
@@ -308,9 +334,11 @@ def extract_from_pdf(
     document = fitz.open(pdf_path)
     try:
         scans = scan_document(document, page_limit, ocr_if_empty, progress)
-        analyses, parts = build_parts(scans, document_title(scans, fallback=Path(pdf_path).stem))
+        title = document_title(scans, fallback=Path(pdf_path).stem)
+        analyses, parts = build_parts(scans, title)
         if export_dir is not None:
-            export_parts(document, parts, Path(export_dir), export_format, group_by_instrument, skip_copies)
+            root = export_root(export_dir, title, group_by_title)
+            export_parts(document, parts, root, export_format, group_by_instrument, skip_copies)
         return analyses
     finally:
         document.close()

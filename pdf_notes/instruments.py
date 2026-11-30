@@ -11,45 +11,47 @@ from typing import Dict, List, Optional, Sequence, Tuple
 # klein, ohne Umlaute, ohne Leerzeichen/Bindestriche ("Alt-Sax." -> "altsax").
 CATALOG: Dict[str, Sequence[str]] = {
     "Piccolo": ["Piccolo", "Pikkolo"],
-    "Flöte": ["Flöte", "Floete", "Querflöte", "Flute"],
-    "Oboe": ["Oboe"],
-    "Englischhorn": ["Englischhorn"],
-    "Fagott": ["Fagott", "Bassoon"],
-    "Klarinette": ["Klarinette", "Clarinet", "Klar"],
-    "Bassklarinette": ["Bassklarinette", "Bass-Klar"],
-    "Saxophon": ["Saxophon", "Saxofon"],
-    "Sopransaxophon": ["Sopransaxophon", "Sopransaxofon", "Sopran-Sax"],
-    "Altsaxophon": ["Altsaxophon", "Altsaxofon", "Alt-Sax"],
-    "Tenorsaxophon": ["Tenorsaxophon", "Tenorsaxofon", "Tenor-Sax"],
-    "Baritonsaxophon": ["Baritonsaxophon", "Barytonsaxophon", "Baritonsaxofon", "Bariton-Sax", "Baryton-Sax"],
+    "Flöte": ["Flöte", "Floete", "Querflöte", "Flute", "Flutes"],
+    "Oboe": ["Oboe", "Oboes"],
+    "Englischhorn": ["Englischhorn", "English Horn"],
+    "Fagott": ["Fagott", "Bassoon", "Bassoons"],
+    "Klarinette": ["Klarinette", "Clarinet", "Clarinets", "Klar"],
+    "Altklarinette": ["Altklarinette", "Alto Clarinet"],
+    "Bassklarinette": ["Bassklarinette", "Bass-Klar", "Bass Clarinet"],
+    "Saxophon": ["Saxophon", "Saxofon", "Saxophone"],
+    "Sopransaxophon": ["Sopransaxophon", "Sopransaxofon", "Sopran-Sax", "Soprano Saxophone", "Soprano Sax"],
+    "Altsaxophon": ["Altsaxophon", "Altsaxofon", "Alt-Sax", "Alto Saxophone", "Alto Sax"],
+    "Tenorsaxophon": ["Tenorsaxophon", "Tenorsaxofon", "Tenor-Sax", "Tenor Saxophone", "Tenor Sax"],
+    "Baritonsaxophon": ["Baritonsaxophon", "Barytonsaxophon", "Baritonsaxofon", "Bariton-Sax", "Baryton-Sax",
+                        "Baritone Saxophone", "Baritone Sax"],
     "Flügelhorn": ["Flügelhorn", "Fluegelhorn"],
     "Bassflügelhorn": ["Bassflügelhorn"],
-    "Trompete": ["Trompete", "Trumpet"],
+    "Trompete": ["Trompete", "Trumpet", "Trumpets"],
     "Basstrompete": ["Basstrompete"],
-    "Kornett": ["Kornett", "Cornet"],
+    "Kornett": ["Kornett", "Cornet", "Cornets"],
     "Piston": ["Piston"],
-    "Horn": ["Horn", "Waldhorn"],
+    "Horn": ["Horn", "Horns", "Waldhorn", "French Horn"],
     "Tenorhorn": ["Tenorhorn"],
-    "Bariton": ["Bariton", "Baryton"],
+    "Bariton": ["Bariton", "Baryton", "Baritone"],
     "Euphonium": ["Euphonium"],
-    "Posaune": ["Posaune", "Trombone"],
-    "Bassposaune": ["Bassposaune"],
+    "Posaune": ["Posaune", "Trombone", "Trombones"],
+    "Bassposaune": ["Bassposaune", "Bass Trombone"],
     "Tuba": ["Tuba"],
     "Bass": ["Bass", "Baß"],
-    "Kontrabass": ["Kontrabass"],
-    "E-Bass": ["E-Bass"],
-    "Schlagzeug": ["Schlagzeug", "Drums"],
-    "Kleine Trommel": ["Kleine Trommel"],
-    "Große Trommel": ["Große Trommel"],
-    "Pauken": ["Pauken", "Pauke"],
-    "Becken": ["Becken"],
-    "Glockenspiel": ["Glockenspiel"],
+    "Kontrabass": ["Kontrabass", "String Bass", "Double Bass"],
+    "E-Bass": ["E-Bass", "Electric Bass"],
+    "Schlagzeug": ["Schlagzeug", "Drums", "Percussion", "Drum Set"],
+    "Kleine Trommel": ["Kleine Trommel", "Snare Drum"],
+    "Große Trommel": ["Große Trommel", "Bass Drum"],
+    "Pauken": ["Pauken", "Pauke", "Timpani"],
+    "Becken": ["Becken", "Cymbals"],
+    "Glockenspiel": ["Glockenspiel", "Bells"],
     "Lyra": ["Lyra"],
     "Xylophon": ["Xylophon"],
     "Mallets": ["Mallets"],
-    "Singstimme": ["Singstimme", "Gesang"],
-    "Partitur": ["Partitur"],
-    "Direktion": ["Direktion"],
+    "Singstimme": ["Singstimme", "Gesang", "Vocal"],
+    "Partitur": ["Partitur", "Full Score", "Score"],
+    "Direktion": ["Direktion", "Conductor"],
     "Violine": ["Violine"],
     "Viola": ["Viola"],
     "Cello": ["Cello", "Violoncello"],
@@ -64,7 +66,7 @@ TUNINGS = {"B": "B", "Bb": "B", "Es": "Es", "Eb": "Es", "F": "F", "C": "C", "As"
 _TUNING_RE = "|".join(sorted(TUNINGS, key=len, reverse=True))
 
 # Wörter, die in einer Stimmbezeichnung vorkommen dürfen, ohne dass sie "fremd" wirken.
-_LABEL_FILLER = {"in", "u", "und", "stimme", "voice", "part"}
+_LABEL_FILLER = {"in", "u", "und", "and", "stimme", "voice", "part", "st", "nd", "rd", "th"}
 
 _WORD_RE = re.compile(r"[A-Za-zÄÖÜäöüß]+")
 _JOINABLE_GAP = re.compile(r"[\s\-.]*")
@@ -85,14 +87,40 @@ class PartLabel:
     tuning: str = ""
     score: float = 1.0
     text: str = ""
+    clef: str = ""  # nur gesetzt, wenn ausdrücklich angegeben ("Treble Clef", "T.C.")
+    solo: bool = False
+    page: int = 0  # Seitenangabe am Ende ("Tuba - 2"); 0 = keine
 
     @property
     def display_instrument(self) -> str:
-        return f"{self.instrument} in {self.tuning}" if self.tuning else self.instrument
+        name = f"Solo-{self.instrument}" if self.solo else self.instrument
+        if self.tuning:
+            name += f" in {self.tuning}"
+        if self.clef:
+            name += f" ({self.clef})"
+        return name
 
     @property
     def key(self) -> Tuple[str, str, str]:
         return (self.instrument, self.tuning, self.voice)
+
+    def continues(self, previous: "PartLabel") -> bool:
+        """Passt diese Folgeseite ("... - 2") zur vorherigen Stimme?
+
+        Folgeseiten lassen Stimmung und Ordinalzahl oft weg, daher zählen nur Angaben,
+        die auf beiden Seiten vorhanden sind.
+        """
+        def same(a: str, b: str) -> bool:
+            return not a or not b or a == b
+
+        return (
+            self.page > 1
+            and self.instrument == previous.instrument
+            and self.clef == previous.clef
+            and self.solo == previous.solo
+            and same(self.tuning, previous.tuning)
+            and same(self.voice, previous.voice)
+        )
 
 
 def _similarity(candidate: str, alias: str) -> float:
@@ -131,9 +159,39 @@ def find_instrument(text: str) -> Optional[Tuple[str, float, int, int]]:
     return best[2], best[0], best[3], best[4]
 
 
+# Notenschlüssel-Angaben unterscheiden eigene Stimmen (Bariton im Violinschlüssel).
+_CLEFS = [
+    (re.compile(r"treble\s*clef|\bT\.\s*C\.?|violinschl\w*", re.I), "Violinschlüssel"),
+    (re.compile(r"bass\s*clef|\bB\.\s*C\.|bassschl\w*", re.I), "Bassschlüssel"),
+]
+
+
+def _normalize(text: str) -> str:
+    text = re.sub(r"\([^)]*\)?", " ", text)  # "(Bassflügelhorn /B)" ist nur ein Zusatz
+    text = re.sub(r"\b[Il](st)\b", r"1\1", text)  # OCR liest "1st" oft als "Ist"
+    return re.sub(r"\b([A-G])[>♭]", r"\1b", text)  # "E♭" bzw. OCR "E>" -> "Eb"
+
+
 def parse_part_label(text: str) -> Optional[PartLabel]:
-    """Zerlegt eine Kopfzeile wie "Klarinette in Bb 2" oder "1.Baß / Es"."""
-    cleaned = re.sub(r"\([^)]*\)?", " ", text)  # "(Bassflügelhorn /B)" ist nur ein Zusatz
+    """Zerlegt eine Kopfzeile wie "Klarinette in Bb 2", "1.Baß / Es" oder "1st Eb ALTO SAXOPHONE"."""
+    cleaned = _normalize(text)
+
+    page = 0
+    page_match = re.search(r"\s[-–]\s*(\d{1,2})\s*$", cleaned)  # "3rd Clarinet - 2" = Seite 2
+    if page_match:
+        page = int(page_match.group(1))
+        cleaned = cleaned[: page_match.start()]
+
+    clef = ""
+    for pattern, name in _CLEFS:  # vor der Instrumentsuche entfernen: "Bass Clef" ist kein Bass
+        if pattern.search(cleaned):
+            clef = name
+            cleaned = pattern.sub(" ", cleaned)
+            break
+
+    solo = bool(re.search(r"\bsolo\b", cleaned, re.I))
+    cleaned = re.sub(r"\bsolo\b", " ", cleaned, flags=re.I)
+
     found = find_instrument(cleaned)
     if found is None:
         return None
@@ -141,7 +199,7 @@ def parse_part_label(text: str) -> Optional[PartLabel]:
     before, after = cleaned[:start], cleaned[end:]
 
     tuning = ""
-    prefix = re.search(rf"(?<![A-Za-z])({_TUNING_RE})\s*-\s*$", before)  # "Bb-Trompete"
+    prefix = re.search(rf"(?<![A-Za-z])({_TUNING_RE})\s*-?\s*$", before)  # "Bb-Trompete", "Eb ALTO SAX"
     if prefix:
         tuning = TUNINGS[prefix.group(1)]
         before = before[: prefix.start()]
@@ -163,4 +221,4 @@ def parse_part_label(text: str) -> Optional[PartLabel]:
     ]
     score = max(0.0, score - 0.1 * len(leftovers))
 
-    return PartLabel(instrument, "+".join(voices), tuning, round(score, 2), text.strip())
+    return PartLabel(instrument, "+".join(voices), tuning, round(score, 2), text.strip(), clef, solo, page)

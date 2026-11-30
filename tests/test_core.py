@@ -1,8 +1,10 @@
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
-from pdf_notes.core import PageScan, build_output_name, build_parts, document_title
+from pdf_notes.core import PageScan, build_output_name, build_parts, document_title, export_root
+from pdf_notes.gui import find_pdfs
 from pdf_notes.instruments import parse_part_label
 from pdf_notes.layout import HeaderInfo, analyze_words, group_phrases
 from pdf_notes.ocr import OcrWord
@@ -180,6 +182,22 @@ class PartLabelTests(unittest.TestCase):
     def test_two_voices_on_one_page(self):
         self.check("1. u. 2. Horn in F", "Horn", "F", "1+2")
 
+    def test_english_labels(self):
+        self.check("Ist Eb ALTO SAXOPHONE", "Altsaxophon", "Es", "1")  # OCR: "1st" -> "Ist"
+        self.check("E> BARITONE SAXOPHONE", "Baritonsaxophon", "Es")  # OCR: "E♭" -> "E>"
+        self.check("Ist & 2nd Bb TRUMPETS", "Trompete", "B", "1+2")
+        self.check("Bb BASS CLARINET", "Bassklarinette", "B")
+        self.check("STRING BASS", "Kontrabass")
+        self.check("PERCUSSION", "Schlagzeug")
+
+    def test_page_marker_clef_and_solo(self):
+        label = parse_part_label("2nd Solo Cornet - 3")
+        self.assertEqual((label.instrument, label.voice, label.page, label.solo), ("Kornett", "2", 3, True))
+        label = parse_part_label("Baritone T.C. - 2")
+        self.assertEqual((label.display_instrument, label.page), ("Bariton (Violinschlüssel)", 2))
+        self.assertEqual(parse_part_label("TUBA in Bb Treble Clef").display_instrument, "Tuba in B (Violinschlüssel)")
+        self.assertLess(parse_part_label("Bb Cornet Trio with Band").score, 0.75)  # Untertitel, keine Stimme
+
     def test_non_labels(self):
         for text in ["Mein Heimatland, Marsch", "von Milo Srajber", "ca. 108", "Solo 3", "Marsch"]:
             self.assertIsNone(parse_part_label(text), text)
@@ -231,6 +249,81 @@ class RealScanTests(unittest.TestCase):
             self.assertEqual(document_title(scans, fallback="x"), title)
 
 
+class EnglishScanTests(unittest.TestCase):
+    """Bugler's Holiday: englische Bezeichnungen, mehrseitige Stimmen mit "- 2" in der Kopfzeile."""
+
+    def test_parts_of_whole_document(self):
+        data = json.loads((FIXTURE.parent / "bugler_header_words.json").read_text(encoding="utf-8"))
+        scans = [PageScan(analyze_words([OcrWord(*w) for w in ws])) for ws in data.values()]
+        title = document_title(scans, fallback="x")
+        self.assertEqual(title, "Bugler’s Holiday")
+        analyses, parts = build_parts(scans, title)
+        actual = [(p.name[len(title) + 3 :], [i + 1 for i in p.pages]) for p in parts]
+        expected = [
+            ("Solo-Kornett in B - 1. Stimme", [1, 2, 3]),
+            ("Solo-Kornett in B - 2. Stimme", [4, 5, 6]),
+            ("Solo-Kornett in B - 3. Stimme", [7, 8, 9]),
+            ("Piccolo in C", [10]),
+            ("Oboe - 1. Stimme", [11]),
+            ("Oboe - 2. Stimme", [12]),
+            ("Flöte in C - 1. Stimme", [13]),
+            ("Flöte in C - 1. Stimme (2)", [14]),
+            ("Flöte in C - 1. Stimme (3)", [15]),
+            ("Flöte in C - 2. Stimme", [16]),
+            ("Flöte in C - 2. Stimme (2)", [17]),
+            ("Flöte in C - 2. Stimme (3)", [18]),
+            ("Klarinette in B - 1. Stimme", [19, 20]),
+            ("Klarinette in B - 1. Stimme (2)", [21, 22]),
+            ("Klarinette in B - 2. Stimme", [23, 24]),
+            ("Klarinette in B - 2. Stimme (2)", [25, 26]),
+            ("Klarinette in B - 2. Stimme (3)", [27, 28]),
+            ("Klarinette in B - 3. Stimme", [29, 30]),
+            ("Klarinette in B - 3. Stimme (2)", [31, 32]),
+            ("Klarinette in B - 3. Stimme (3)", [33, 34]),
+            ("Altklarinette in Es", [35, 36]),
+            ("Bassklarinette in B", [37, 38]),
+            ("Bassklarinette in B (2)", [39, 40]),
+            ("Fagott - 1. Stimme", [41, 42]),
+            ("Fagott - 2. Stimme", [43, 44]),
+            ("Altsaxophon in Es - 1. Stimme", [45, 46]),
+            ("Altsaxophon in Es - 1. Stimme (2)", [47, 48]),
+            ("Altsaxophon in Es - 2. Stimme", [49, 50]),
+            ("Altsaxophon in Es - 2. Stimme (2)", [51, 52]),
+            ("Tenorsaxophon in B", [53, 54]),
+            ("Tenorsaxophon in B (2)", [55, 56]),
+            ("Baritonsaxophon in Es", [57, 58]),
+            ("Trompete in B - 1.+2. Stimme", [59]),
+            ("Trompete in B - 1.+2. Stimme (2)", [60]),
+            ("Trompete in B - 1.+2. Stimme (3)", [61]),
+            ("Trompete in B - 1.+2. Stimme (4)", [62]),
+            ("Horn in F - 1. Stimme", [63, 64]),
+            ("Horn in F - 2. Stimme", [65]),
+            ("Horn in F - 4. Stimme", [66]),
+            ("Bariton", [67, 68]),
+            ("Bariton (2)", [69, 70]),
+            ("Bariton (Violinschlüssel)", [71, 72]),
+            ("Posaune - 1. Stimme", [73]),
+            ("Posaune - 1. Stimme (2)", [74]),
+            ("Posaune - 2. Stimme", [75]),
+            ("Posaune - 2. Stimme (2)", [76]),
+            ("Posaune - 3. Stimme", [77]),
+            ("Posaune - 3. Stimme (2)", [78]),
+            ("Tuba", [79, 80]),
+            ("Tuba (2)", [81, 82]),
+            ("Tuba in B (Violinschlüssel)", [83, 84]),
+            ("Tuba in B (Violinschlüssel) (2)", [85, 86]),
+            ("Tuba (3)", [87, 88]),
+            ("Tuba (4)", [89, 90]),
+            ("Kontrabass", [91, 92]),
+            ("Schlagzeug", [93, 94]),
+            ("Schlagzeug (2)", [95, 96]),
+            ("Schlagzeug (3)", [97, 98]),
+        ]
+        self.assertEqual(actual, expected)
+        # "4th Horn in F - 2" folgt auf "2nd HORN in F": Seite 2 ohne passende erste Seite.
+        self.assertEqual([a.page_number for a in analyses if a.needs_review], [66])
+
+
 class PartAssemblyTests(unittest.TestCase):
     def scan(self, title="", label_text=None):
         info = HeaderInfo(phrases=[], title=title)
@@ -256,6 +349,20 @@ class PartAssemblyTests(unittest.TestCase):
         self.assertEqual(parts[2].pages, [2, 3])
         self.assertEqual([a.source for a in analyses], ["kopf", "kopf", "kopf", "folgeseite", "unbekannt"])
         self.assertTrue(analyses[4].needs_review)
+
+    def test_export_root_per_piece(self):
+        self.assertEqual(export_root("out", "Mein Heimatland", True), Path("out") / "Mein Heimatland")
+        self.assertEqual(export_root("out", "Mein Heimatland", False), Path("out"))
+        self.assertEqual(export_root("out", 'A/B: "C"?', True), Path("out") / "AB C")
+
+    def test_find_pdfs_in_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sub").mkdir()
+            for name in ["b.pdf", "A.PDF", "notiz.txt", "sub/c.pdf"]:
+                (root / name).write_bytes(b"")
+            self.assertEqual([p.name for p in find_pdfs(root, recursive=False)], ["A.PDF", "b.pdf"])
+            self.assertEqual([p.name for p in find_pdfs(root, recursive=True)], ["A.PDF", "b.pdf", "c.pdf"])
 
     def test_build_output_name(self):
         self.assertEqual(build_output_name("", "", ""), "Unbekanntes Werk - Unbekannt")
