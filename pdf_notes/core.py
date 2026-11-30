@@ -12,7 +12,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from . import instruments
 from .instruments import PartLabel, fold
 from .cache import CacheData, OcrCache, file_key, words_from_json, words_to_json
-from .layout import HeaderInfo, analyze_words
+from .layout import HeaderInfo, analyze_words, running_header_label
 from .ocr import OcrWord, ocr_words, render_region, staff_lines_horizontal
 from .regions import find_regions, is_multi_part_header
 from .sources import Source, open_document
@@ -106,6 +106,10 @@ class PageScan:
     @property
     def title(self) -> str:
         return self.header.title or (self.full.title if self.full else "")
+
+    @property
+    def running_title(self) -> str:
+        return self.header.running_title or (self.full.running_title if self.full else "")
 
     @property
     def composer(self) -> str:
@@ -392,13 +396,24 @@ def document_title(scans: Sequence[PageScan], fallback: str) -> str:
     ergibt, der Dateiname aber auf den meisten Seiten im Kopf steht: Verzierte Titelschriften
     liest die OCR jedes Mal anders, ein klar gedruckter Komponistenname würde sonst gewinnen.
     """
-    titles = [s.title for s in scans if len(fold(s.title)) >= 3]
+    # Die laufende Kopfzeile ("Der Lindenbaum / 1. Horn") ist klein und klar gedruckt, der große
+    # Titel dagegen oft verziert oder mit einem Logo verschmolzen: Sie hat Vorrang.
+    titles = [t for t in (s.running_title or s.title for s in scans) if len(fold(t)) >= 3]
     if not titles:
         return fallback
     winner = Counter(fold(t) for t in titles).most_common(1)[0][0]
-    title = _tidy_title(Counter(t for t in titles if fold(t) == winner).most_common(1)[0][0])
+    spellings = Counter(t for t in titles if fold(t) == winner)
+    title = spellings.most_common(1)[0][0]
+    # "DerLindenbaum" ist ein OCR-Fehler: Eine Schreibweise, die sich nur durch Wortabstände unterscheidet
+    # und keine Bruchstücke enthält ("Lassus Tr omb one"), hat Vorrang.
+    for spelling in spellings:
+        words = spelling.split()
+        if spelling.replace(" ", "") == title.replace(" ", "") and len(words) > len(title.split())                 and all(len(w) >= 3 for w in words):
+            title = spelling
+    title = _tidy_title(title)
     # Ein verkürzter Dateiname ("Bugler.pdf" für "Bugler's Holiday") darf den Titel nicht ersetzen.
-    if fallback and not _similar(title, fallback) and not _contains_fuzzy(fold(title), fold(fallback), 0.85):
+    # Ebenso wenig ein Dateiname, der mit dem Titel beginnt ("Der Lindenbaum_Horn" für "Der Lindenbaum").
+    if fallback and not _similar(title, fallback) and not _contains_fuzzy(fold(title), fold(fallback), 0.85)             and not (len(fold(title)) >= 4 and fold(fallback).startswith(fold(title))):
         target = fold(fallback)
         hits = sum(
             any(_contains_fuzzy(fold(p.text), target, 0.7) for p in s.header.phrases) for s in scans
@@ -436,10 +451,25 @@ def drop_title_labels(scans: Sequence[PageScan], title: str) -> List[PageScan]:
     def is_title(phrase) -> bool:
         return _contains_fuzzy(fold(phrase.text), rest, 0.8)
 
+    def title_fragment(info: HeaderInfo) -> bool:
+        """Teil des Titels ("a Trombone" für "Lassus Trombone"), deutlich größer als eine andere
+        Bezeichnung auf der Seite ("3rd F Horn"): Das ist die Titelzeile, nicht die Stimme."""
+        phrase = info.label_phrase
+        if not _contains_fuzzy(fold(title), fold(phrase.text), 0.8):
+            return False
+        return any(other is not phrase and other.height * 1.8 <= phrase.height and other.conf >= 60
+                   and instruments.parse_part_label(other.text) is not None for other in info.phrases)
+
     def redo(info: Optional[HeaderInfo]) -> Optional[HeaderInfo]:
-        if info is None or info.label_phrase is None or not is_title(info.label_phrase):
+        if info is None or info.label_phrase is None:
             return info
-        return analyze_words([w for p in info.phrases for w in p.words], not_label=is_title)
+        if is_title(info.label_phrase):
+            return analyze_words([w for p in info.phrases for w in p.words], not_label=is_title)
+        if title_fragment(info):
+            fragment = fold(info.label_phrase.text)
+            return analyze_words([w for p in info.phrases for w in p.words],
+                                 not_label=lambda p: is_title(p) or fold(p.text) == fragment)
+        return info
 
     return [replace(scan, header=redo(scan.header), full=redo(scan.full)) for scan in scans]
 
@@ -486,6 +516,7 @@ def _shows_title(scan: PageScan, title: str) -> bool:
     return any(
         _contains_fuzzy(fold(phrase.text), target) or (phrase.conf >= 50 and _CREDITS.search(phrase.text))
         for phrase in scan.header.phrases
+        if running_header_label(phrase.text) is None  # "Titel / Stimme" steht gerade auf Folgeseiten
     )
 
 
@@ -493,6 +524,7 @@ def _marker_phrases(scan: PageScan) -> set:
     return {
         fold(p.text) for p in scan.header.phrases
         if p.conf >= 60 and len(fold(p.text)) >= 5 and p is not scan.header.label_phrase
+        and running_header_label(p.text) is None  # laufende Kopfzeilen stehen auch auf Folgeseiten
     }
 
 

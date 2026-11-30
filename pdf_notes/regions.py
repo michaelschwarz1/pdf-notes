@@ -107,9 +107,19 @@ def side_by_side_labels(phrases: Sequence[Phrase], width: float) -> List[Phrase]
     labels = _anchor_labels(phrases)
     for anchor in labels:
         same_row = [p for p in labels if abs(p.y0 - anchor.y0) <= 2 * max(p.height, anchor.height)]
-        if len(_cluster([(p.x0 + p.x1) / 2 for p in same_row], width * 0.3)) >= 2:
+        if len(_cluster([(p.x0 + p.x1) / 2 for p in same_row], width * 0.3)) >= 2 and _distinct(same_row):
             return labels
     return []
+
+
+def _distinct(phrases: Sequence[Phrase]) -> bool:
+    """Mindestens zwei verschiedene Stimmen. Zweimal dieselbe laufende Kopfzeile nebeneinander
+    ("Der Lindenbaum / Keyboard") ist eine Stimme über eine Doppelseite, kein Mehrfach-Druck."""
+    keys = set()
+    for phrase in phrases:
+        label = parse_part_label(phrase.text)
+        keys.add((label.instrument, label.voice, label.tuning) if label else phrase.text)
+    return len(keys) >= 2
 
 
 def is_multi_part_header(phrases: Sequence[Phrase], width: float) -> bool:

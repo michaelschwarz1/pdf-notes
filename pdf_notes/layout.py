@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import statistics
 from dataclasses import dataclass, field, replace
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from .instruments import TUNINGS, PartLabel, parse_part_label
 from .ocr import OcrWord
@@ -63,6 +63,7 @@ class HeaderInfo:
     label_phrase: Optional[Phrase] = None
     title: str = ""
     composer: str = ""
+    running_title: str = ""  # Titel aus der laufenden Kopfzeile ("Der Lindenbaum / 1. Horn in F")
     roster: List[str] = field(default_factory=list)
 
     @property
@@ -70,9 +71,22 @@ class HeaderInfo:
         return len(self.roster) >= 5
 
 
+MAX_HEIGHT_RATIO = 2.0  # größere Unterschiede: andere Schrift, z. B. kleine Stimmbezeichnung neben großem Titel
+
+
+def _alnum(word: OcrWord) -> int:
+    return sum(ch.isalnum() for ch in word.text)
+
+
 def _neighbors(a: OcrWord, b: OcrWord) -> bool:
-    """Gleiche Höhe und kleiner horizontaler Abstand (b beginnt rechts von a.x0; Überlappung zählt mit)."""
+    """Gleiche Höhe und kleiner horizontaler Abstand (b beginnt rechts von a.x0; Überlappung zählt mit).
+
+    Wörter mit sehr unterschiedlicher Schriftgröße gehören nicht zusammen ("Oboe" klein neben
+    "Der Lindenbaum" groß). Reine Satzzeichen sind davon ausgenommen: Ihre Höhe sagt wenig.
+    """
     h = max(a.height, b.height)
+    if _alnum(a) and _alnum(b) and h > MAX_HEIGHT_RATIO * min(a.height, b.height):
+        return False
     return abs(a.cy - b.cy) < 0.5 * h and b.x0 - a.x1 < 2.0 * h
 
 
@@ -152,6 +166,23 @@ def _below_credit_label(phrase: Phrase, phrases: List[Phrase]) -> bool:
     return False
 
 
+def split_running_header(text: str) -> Optional[Tuple[str, PartLabel]]:
+    """Laufende Kopfzeile "Der Lindenbaum / 1. Horn in F": Titel, Schrägstrich, Stimme.
+
+    Nur wenn links kein Instrument steht – "1. Baß / Es" ist eine Bezeichnung mit Stimmung.
+    """
+    left, slash, right = text.partition("/")
+    if not slash or sum(ch.isalpha() for ch in left) < 4 or parse_part_label(left) is not None:
+        return None
+    label = parse_part_label(right)
+    return (left.strip(" :.,-"), label) if label is not None else None
+
+
+def running_header_label(text: str) -> Optional[PartLabel]:
+    split = split_running_header(text)
+    return split[1] if split else None
+
+
 def analyze_words(words: List[OcrWord], not_label: Optional[Callable[[Phrase], bool]] = None) -> HeaderInfo:
     """``not_label`` schließt Phrasen als Stimmbezeichnung aus (z. B. den Stücktitel "Lassus Trombone");
     als Titel bleiben sie möglich."""
@@ -162,10 +193,14 @@ def analyze_words(words: List[OcrWord], not_label: Optional[Callable[[Phrase], b
         return info
 
     found = []
+    running: dict = {}  # id(Phrase) -> Titel aus der laufenden Kopfzeile
     for phrase in phrases:
+        split = split_running_header(phrase.text)
+        if split:
+            running[id(phrase)] = split[0]
         if phrase.text.lstrip().startswith("(") or (not_label and not_label(phrase)):
             continue
-        label = parse_part_label(phrase.text)
+        label = split[1] if split else parse_part_label(phrase.text)
         if label is not None and label.score >= 0.75:
             found.append((label, phrase))
     if found:
@@ -181,10 +216,11 @@ def analyze_words(words: List[OcrWord], not_label: Optional[Callable[[Phrase], b
             if tuning:
                 label = replace(label, tuning=tuning)
         info.label, info.label_phrase = label, phrase
+        info.running_title = running.get(id(phrase), "")
 
     candidates = []
     for phrase in phrases:
-        if phrase is info.label_phrase or not _is_text_like(phrase):
+        if phrase is info.label_phrase or id(phrase) in running or not _is_text_like(phrase):
             continue
         text = phrase.text.strip()
         lowered = text.lower()

@@ -58,7 +58,7 @@ CATALOG: Dict[str, Sequence[str]] = {
     "Cello": ["Cello", "Violoncello"],
     "Harfe": ["Harfe"],
     "Gitarre": ["Gitarre"],
-    "Klavier": ["Klavier", "Piano"],
+    "Klavier": ["Klavier", "Piano", "Keyboard"],
     "Akkordeon": ["Akkordeon"],
 }
 
