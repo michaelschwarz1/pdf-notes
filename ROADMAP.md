@@ -77,14 +77,47 @@ Besetzung und Einstellungen als Seitenpanels.
 
 | Funktion | Nutzen | Aufwand |
 |---|---|---|
-| **Aktionsleiste unten** | In jedem Schritt steht die Hauptaktion („Weiter“, „Exportieren“) an derselben Stelle, in Messing auf dunkler Leiste | S |
-| **Klickbare Statusangaben** | Ein Klick auf „⚠ 2“ oder „1 fehlt“ zeigt sofort die betroffene Seite bzw. Stimme | S |
-| **Prüfen als Kontrolle** | Filter (Alle / Zu prüfen / Erkannt), Suche, Stück für Stück blättern, Stück-Informationen; sichtbar, wenn nichts zu tun ist | M |
-| **Exportvorschau** | Vor dem Export sehen, welche Dateien in welchen Ordnern entstehen, wer welche Stimmen bekommt und welche Metadaten geschrieben werden; Grundlage: Export erst planen, dann schreiben | M |
+| **Aktionsleiste unten** ✅ | In jedem Schritt steht die Hauptaktion („Weiter“, „Exportieren“) an derselben Stelle, in Messing auf dunkler Leiste | S |
+| **Klickbare Statusangaben** ✅ | Ein Klick auf „⚠ 2“ oder „1 fehlt“ zeigt sofort die betroffene Seite bzw. Stimme (Schrittleiste, Dateiliste, Aktionsleiste, Kennzahlen im Export: „fehlt“ zeigt den Musiker in der Exportvorschau, „Warnungen“ springt zur ersten Warnung im Prüfbericht) | S |
+| **Prüfen als Kontrolle** ✅ | Filter (Alle / Zu prüfen / Erkannt), Suche, Stück für Stück blättern, Stück-Informationen; sichtbar, wenn nichts zu tun ist | M |
+| **Exportvorschau** ✅ | Vor dem Export sehen, welche Dateien in welchen Ordnern entstehen, wer welche Stimmen bekommt und welche Metadaten geschrieben werden; Grundlage: Export erst planen, dann schreiben | M |
 | **Seiten drehen** ✅ | In „Prüfen“ eine ganze Seite mit ↺/↻ um 90° drehen, wenn die automatische Drehungserkennung (Phase 2) danebenliegt; die Seite wird neu gelesen, die Drehung als Korrektur gemerkt und im Export übernommen. Bereiche geteilter Seiten lassen sich nicht drehen | S–M |
 | **Doppelseiten teilen** ✅ | A3-Scans mit zwei Seiten nebeneinander werden zu einzelnen A4-Seiten (Erkennung am leeren Bund, leere Hälften entfallen); besser auf dem Tablet, abschaltbar für den A3-Druck | M |
 | **Instrumente umbenennen** ✅ | Eigene Bezeichnungen (Kornett → Flügelhorn, Bass → Tuba) als Einstellung; Kornett = Flügelhorn zusätzlich fest als gleichwertig bei der Verteilung | S |
 | **Drag & Drop** ✅ | Dateien und Ordner ins Fenster ziehen, in jedem Schritt (`tkinterdnd2` 0.4.3, tkdnd im Build enthalten); während Analyse/Export abgelehnt | S |
+| **Prüfen während der Analyse** | Bei mehreren Dateien oder Ordnern erscheint jedes fertig analysierte Stück sofort in „Prüfen“; man korrigiert die ersten Stücke, während die restlichen noch laufen. Export erst, wenn alles analysiert ist. Details unten | M |
+
+### Prüfen während der Analyse: Analyse (30.11.2026)
+
+**Wunsch:** Beim Einlesen mehrerer Dateien oder Ordner die Probleme der schon fertigen Stücke ansehen und bearbeiten,
+statt auf das Ende der ganzen Analyse zu warten.
+
+**Gut machbar, weil:** Die Analyse arbeitet die Stücke ohnehin nacheinander ab, und jedes Stück ist für sich fertig
+(`gui.py`, `analyze()` → `work()`). Die Ergebnisse werden bisher nur gesammelt und erst am Ende mit `review.load()`
+übergeben. Sie können stattdessen einzeln an die Oberfläche gehen.
+
+**Was zu tun ist:**
+
+1. **Stücke einzeln übergeben:** Nach jedem Stück `post()` an die Oberfläche, `ReviewPanel` bekommt `add_result()`.
+   Das hängt das Stück an, ohne Auswahl, Filter, Suche und Vorschau zurückzusetzen (anders als `load()`).
+   Den Index in `result_index` gleich mitführen, damit ein Klick auf die Statusspalte schon während der Analyse funktioniert.
+2. **Schritt 2 früh freigeben:** „Prüfen“ ist offen, sobald das erste Stück da ist. Das „⚠ n“ in der Schrittleiste
+   zählt mit. Am Ende der Analyse nicht mehr automatisch nach „Prüfen“ springen, wenn man schon dort ist.
+3. **Vorschau trotz laufender Analyse (der eigentliche Knackpunkt):** PyMuPDF ist nicht threadsicher. Deshalb zeigt
+   `show_preview()` während `busy` keine Seite. Lösung: eine gemeinsame Sperre für alle PyMuPDF-Aufrufe (Analyse-Thread
+   und Vorschau). Die Vorschau wartet dann höchstens, bis die Analyse eine Seite fertig gerendert hat. Die OCR selbst
+   (Tesseract in eigenen Prozessen) braucht die Sperre nicht.
+4. **Zwei Arten von „beschäftigt“ trennen:** Analyse läuft (Prüfen erlaubt, Export gesperrt) und kurze
+   Arbeiten im Prüfschritt (Seite drehen → neu lesen, `review.py` nutzt dafür ebenfalls `set_busy`). Drehen während der Analyse
+   entweder in die Warteschlange stellen oder erst danach erlauben.
+5. **Gelernte Korrekturen:** Der Analyse-Thread arbeitet mit einer Kopie des Korrektur-Gedächtnisses. Was man an den ersten
+   Stücken korrigiert, wirkt erst bei der nächsten Analyse. Das ist hinnehmbar. Besser wäre, die Kopie vor jedem Stück neu zu ziehen.
+6. **Export und Besetzungsprüfung** bleiben bis zum Ende gesperrt. Die Exportvorschau baut sich erst danach auf.
+
+**Risiken:** Die Oberfläche wird spürbar langsamer, solange OCR alle Kerne belegt. Ggf. einen OCR-Worker weniger
+nehmen, solange man prüft. Beim Testen mit großen Ordnern (20+ Stücke) auf Hänger achten (Sperre, Ereignis-Warteschlange).
+
+**Aufwand:** M (2–3 Tage), davon etwa die Hälfte für die PyMuPDF-Sperre und das Testen.
 
 ## Später (ferne Zukunft)
 

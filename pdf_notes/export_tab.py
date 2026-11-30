@@ -116,6 +116,14 @@ class _Scroller(ttk.Frame):
     def to_top(self) -> None:
         self.canvas.yview_moveto(0)
 
+    def scroll_to(self, widget: tk.Misc) -> None:
+        """Scrollt so, dass ``widget`` (direktes Kind von ``inner``) am oberen Rand des Bereichs steht."""
+        self.update_idletasks()
+        height = self.inner.winfo_reqheight()
+        if height <= 0:
+            return
+        self.canvas.yview_moveto(max(0.0, min(1.0, widget.winfo_y() / height)))
+
 
 class _ChoiceCard(tk.Frame):
     """Wählbare Karte (Titel + kurzer Text); ausgewählt: Messing-Rahmen und -Tönung."""
@@ -425,10 +433,17 @@ class ExportPanel:
 
     def _bind_click(self, widget: tk.Misc, action: Callable[[], None]) -> None:
         widget.bind("<Button-1>", lambda _e: action(), add="+")
-        if isinstance(widget, tk.Label):
-            widget.configure(cursor="hand2")
         for child in widget.winfo_children():
             self._bind_click(child, action)
+
+    def _set_cursor(self, widget: tk.Misc, cursor: str) -> None:
+        """Setzt den Mauszeiger auf ``widget`` und alle Nachfahren."""
+        try:
+            widget.configure(cursor=cursor)
+        except tk.TclError:
+            pass
+        for child in widget.winfo_children():
+            self._set_cursor(child, cursor)
 
     def _wheel(self, event: tk.Event) -> None:
         try:
@@ -659,6 +674,7 @@ class ExportPanel:
         for child in inner.winfo_children():
             child.destroy()
         self._report_labels = []
+        self._report_lines: List[tk.Misc] = []
         if not self._rows:
             ttk.Label(inner, text="Noch keine Analyse.", style="Card.Muted.TLabel", padding=14).pack(anchor="w")
             self._update_kpis()
@@ -668,6 +684,7 @@ class ExportPanel:
                 ttk.Frame(inner, style="Line.TFrame", height=1).pack(fill="x")
             line = ttk.Frame(inner, style="Card.TFrame", padding=(14, 9))
             line.pack(fill="x")
+            self._report_lines.append(line)
             line.columnconfigure(1, weight=1)
             ttk.Label(line, text=_SYMBOLS[row.status], style=_SYMBOL_STYLES[row.status],
                       font=design.FONTS["semibold"], width=2).grid(row=0, column=0, rowspan=2, sticky="nw")
@@ -706,11 +723,24 @@ class ExportPanel:
         self.kpis["warn"].configure(foreground=c["warn"] if warn else c["muted"])
         self.kpis["err"].configure(foreground=c["err"] if err else c["muted"])
         self._kpi_values = {"parts": parts, "musicians": names, "warn": warn, "err": err}
+        for key in ("warn", "err"):  # nur anklickbar (Hand), wenn es etwas zu zeigen gibt
+            self._set_cursor(self._tiles[key], "hand2" if self._kpi_values[key] else "")
         self._update_summary()
 
     def _show_report_tab(self) -> None:
         self.notebook.select(0)
         self.report_scroll.to_top()
+
+    def _scroll_to_status(self, status: str) -> bool:
+        """Zeigt den Prüfbericht und scrollt zur ersten Zeile mit diesem Status; sonst nur Berichtsanfang."""
+        self.notebook.select(0)
+        lines = getattr(self, "_report_lines", [])
+        for row, line in zip(self._rows, lines):
+            if row.status == status:
+                self.report_scroll.scroll_to(line)
+                return True
+        self.report_scroll.to_top()
+        return False
 
     def _warn_click(self) -> None:
         if self._kpi_values.get("warn", 0) == 0:
@@ -718,15 +748,27 @@ class ExportPanel:
         if self.app.review.review_count():
             self.app.goto_review("review")
         else:
-            self._show_report_tab()
+            self._scroll_to_status("warn")
+
+    def _show_missing_voice(self) -> bool:
+        """Zeigt in der Exportvorschau (nach Musikern) den ersten Musiker mit Lücke; False, wenn nicht möglich."""
+        if self.plan is None or not self.plan.missing or self.preview_mode.get() != "musicians":
+            return False
+        for _title, musician in self.plan.missing:
+            iid = "m:" + musician.name.strip()
+            if self.tree.exists(iid):
+                self.notebook.select(1)
+                self.tree.item(iid, open=True)
+                self.tree.selection_set(iid)
+                self.tree.see(iid)
+                return True
+        return False
 
     def _err_click(self) -> None:
         if self._kpi_values.get("err", 0) == 0:
             return
-        if self.plan is not None and self.plan.missing:
-            self.app.open_panel("band")
-        else:
-            self._show_report_tab()
+        if not self._show_missing_voice():
+            self._scroll_to_status("err")
 
     # --- Exportvorschau ---------------------------------------------------------------------
 
