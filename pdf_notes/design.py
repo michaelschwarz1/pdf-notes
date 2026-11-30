@@ -292,6 +292,8 @@ def _apply_styles(root: tk.Misc) -> None:
     style.map("TButton", background=[("disabled", c["surface2"]), ("pressed", c["surface2"]), ("active", c["surface"])],
               foreground=[("disabled", c["faint"])], bordercolor=[("active", c["faint"]), ("disabled", c["line"])],
               lightcolor=[("pressed", c["surface2"])], darkcolor=[("pressed", c["surface2"])])
+    # Kleiner Symbol-Knopf (z. B. Seite drehen); erbt Farben und Zustände vom Sekundär-Button
+    style.configure("Icon.TButton", font=f["heading"], padding=(6, 0))
     # Primär-Button
     hover = _blend("#FFFFFF", c["primary"], 0.14)
     dimmed = _blend(c["primary"], c["bg"], 0.55)

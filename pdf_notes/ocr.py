@@ -128,7 +128,7 @@ def render_region(page: fitz.Page, top: float = 0.0, bottom: float = 1.0, dpi: i
                   rotate: int = 0) -> Image.Image:
     """Rendert einen horizontalen Streifen der Seite (Anteile 0..1 der Seitenhöhe) in Graustufen.
 
-    ``rotate`` dreht die Seite vor dem Zuschneiden (PyMuPDF-Konvention, Grad gegen den Uhrzeigersinn);
+    ``rotate`` dreht die Seite vor dem Zuschneiden (PyMuPDF-Konvention: Grad, im Bild im Uhrzeigersinn);
     der Streifen bezieht sich dann auf die gedrehte Ansicht.
     """
     if rotate:

@@ -49,6 +49,9 @@ Die App hat vier Reiter:
   **Folgeseite** der vorherigen Stimme, **Besetzungsliste** oder **ignorieren**. Enter übernimmt und
   springt zur nächsten ⚠-Seite. „Automatik wiederherstellen" macht eine Änderung rückgängig.
   Auch der Titel des Stücks ist änderbar.
+- **Seite drehen:** ↺/↻ über der Vorschau drehen eine ganze Seite um 90°, falls die automatische
+  Drehungserkennung danebenlag. Die Seite wird neu gelesen und neu zugeordnet; die Drehung gilt auch im
+  Export und wird für dasselbe Stück gemerkt.
 - „Weiter zum Export →" führt zum nächsten Reiter.
 
 **3. Export**

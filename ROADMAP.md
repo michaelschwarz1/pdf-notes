@@ -81,7 +81,7 @@ Besetzung und Einstellungen als Seitenpanels.
 | **Klickbare Statusangaben** | Ein Klick auf „⚠ 2“ oder „1 fehlt“ zeigt sofort die betroffene Seite bzw. Stimme | S |
 | **Prüfen als Kontrolle** | Filter (Alle / Zu prüfen / Erkannt), Suche, Stück für Stück blättern, Stück-Informationen; sichtbar, wenn nichts zu tun ist | M |
 | **Exportvorschau** | Vor dem Export sehen, welche Dateien in welchen Ordnern entstehen, wer welche Stimmen bekommt und welche Metadaten geschrieben werden; Grundlage: Export erst planen, dann schreiben | M |
-| **Seiten drehen** | In „Prüfen“ eine Seite um 90°/180° drehen, wenn die automatische Drehungserkennung (Phase 2) danebenliegt; die Drehung wird als Korrektur gemerkt, neu gelesen und im Export übernommen | S–M |
+| **Seiten drehen** ✅ | In „Prüfen“ eine ganze Seite mit ↺/↻ um 90° drehen, wenn die automatische Drehungserkennung (Phase 2) danebenliegt; die Seite wird neu gelesen, die Drehung als Korrektur gemerkt und im Export übernommen. Bereiche geteilter Seiten lassen sich nicht drehen | S–M |
 | **Drag & Drop** ✅ | Dateien und Ordner ins Fenster ziehen, in jedem Schritt (`tkinterdnd2` 0.4.3, tkdnd im Build enthalten); während Analyse/Export abgelehnt | S |
 
 ## Später (ferne Zukunft)

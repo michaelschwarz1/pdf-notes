@@ -343,6 +343,45 @@ def _rotated_scan(document, scan: PageScan, rotations: Dict[str, int]) -> PageSc
     return PageScan(header, full, page_index=scan.page_index, rotation=angle)
 
 
+# --- Seiten von Hand drehen ---------------------------------------------------
+
+
+def can_rotate(scan: PageScan) -> bool:
+    """Nur ganze Seiten lassen sich drehen; Bereiche einer geteilten Seite nicht."""
+    return scan.clip is None
+
+
+def read_page_rotated(document, scan: PageScan, angle: int) -> PageScan:
+    """Ganze Seite in der Lage ``angle`` (Grad, im Uhrzeigersinn wie ``Matrix.prerotate``) neu lesen."""
+    angle %= 360
+    page = document[scan.page_index]
+    header = analyze_words(_read_rotated(page, angle, 0.0, HEADER_FRACTION))
+    full = analyze_words(_read_rotated(page, angle, 0.0, 1.0)) if not (header.label or header.is_roster) else None
+    return PageScan(header, full, page_index=scan.page_index, rotation=angle)
+
+
+def replace_scan(result: "DocumentResult", index: int, scan: PageScan) -> None:
+    """Neu gelesene Seite einsetzen. Automatische Zuordnungen werden neu bestimmt, manuelle bleiben."""
+    result.scans[index] = drop_title_labels([scan], result.title)[0]
+    fresh = classify_pages(result.scans, result.title)
+    result.decisions = [old if old.manual else fresh[j] for j, old in enumerate(result.decisions)]
+
+
+def apply_rotations(result: "DocumentResult", rotations: Dict[int, int]) -> int:
+    """Gemerkte Drehungen (Seitenindex → Grad) anwenden; liefert die Zahl der neu gelesenen Seiten."""
+    todo = [(k, rotations[s.page_index] % 360) for k, s in enumerate(result.scans)
+            if s.page_index in rotations and can_rotate(s) and s.rotation != rotations[s.page_index] % 360]
+    if not todo:
+        return 0
+    document = open_document(result.source)
+    try:
+        for k, angle in todo:
+            replace_scan(result, k, read_page_rotated(document, result.scans[k], angle))
+    finally:
+        document.close()
+    return len(todo)
+
+
 # --- Seiten zu Stimmen zusammensetzen -----------------------------------------
 
 

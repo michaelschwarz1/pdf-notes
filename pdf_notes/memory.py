@@ -2,7 +2,7 @@
 
 Gespeichert in ``%APPDATA%\\PDF-Notes\\corrections.json``:
 - pro Stück (erkannt am Dateiinhalt) die manuellen Entscheidungen und den geänderten Titel; beim
-  nächsten Öffnen desselben Stücks sind sie sofort wieder da,
+  nächsten Öffnen desselben Stücks sind sie sofort wieder da (von Hand gedrehte Seiten werden neu gelesen),
 - gelernte Schreibweisen: wiederkehrende OCR-Fehler ("BASS CLARINK") werden zu Aliasen der Erkennung,
 - Testfälle (Kopfzeilen-Wörter + richtige Antwort) für ``tools/evaluate_corrections.py``.
 """
@@ -109,14 +109,28 @@ class CorrectionMemory:
             piece["title"] = title
             self.save()
 
+    def remember_rotation(self, result: "DocumentResult", page_index: int, angle: int) -> None:
+        """Von Hand gewählte Drehung einer Seite merken (Grad im Uhrzeigersinn, 0 = wie eingescannt)."""
+        piece = self._piece(result)
+        if piece is not None:
+            piece.setdefault("rotations", {})[str(page_index)] = angle % 360
+            self.save()
+
+    def rotations(self, result: "DocumentResult") -> Dict[int, int]:
+        piece = self._piece(result, create=False) or {}
+        return {int(k): int(v) for k, v in piece.get("rotations", {}).items()}
+
     def apply(self, result: "DocumentResult") -> int:
-        """Gespeicherte Korrekturen auf ein frisch analysiertes Stück anwenden; liefert ihre Anzahl."""
-        from .core import PageDecision, classify_pages
+        """Gespeicherte Korrekturen auf ein frisch analysiertes Stück anwenden; liefert ihre Anzahl.
+
+        Gemerkte Drehungen lesen die betroffenen Seiten neu (OCR) und kommen deshalb zuerst.
+        """
+        from .core import PageDecision, apply_rotations, classify_pages
 
         piece = self._piece(result, create=False)
         if not piece:
             return 0
-        applied = 0
+        applied = apply_rotations(result, self.rotations(result))
         if piece.get("title"):
             result.title = piece["title"]
             result.decisions = classify_pages(result.scans, result.title)  # Titel beeinflusst Folgeseiten

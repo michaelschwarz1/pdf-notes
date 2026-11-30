@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import tkinter as tk
 import tkinter.messagebox as messagebox
 import tkinter.ttk as ttk
@@ -15,7 +16,7 @@ from .sources import open_document
 
 from .core import (
     CONTINUATION, HEADER_FRACTION, IGNORE, REGION_HEADER_FRACTION, ROSTER, START, DocumentResult, PageAnalysis,
-    PageDecision, Part,
+    PageDecision, PageScan, Part, can_rotate, read_page_rotated, replace_scan,
 )
 from .instruments import TUNINGS, PartLabel, instrument_names
 from .program import select_part
@@ -169,8 +170,16 @@ class ReviewPanel:
                         style="Card.TRadiobutton", command=self.show_preview).pack(side="left", padx=(0, 10))
         ttk.Radiobutton(preview_bar, text="Ganze Seite", value="full", variable=self.preview_mode,
                         style="Card.TRadiobutton", command=self.show_preview).pack(side="left")
+        self.rotate_buttons: List[ttk.Button] = []
+        for symbol, delta, text in (("↻", 90, "Seite 90° nach rechts drehen"),
+                                    ("↺", -90, "Seite 90° nach links drehen")):
+            button = ttk.Button(preview_bar, text=symbol, style="Icon.TButton", width=2, cursor="hand2",
+                                takefocus=False, command=lambda delta=delta: self.rotate_page(delta))
+            button.pack(side="right", padx=(0, 4))
+            design.Tooltip(button, lambda text=text: self._rotate_hint(text))
+            self.rotate_buttons.insert(0, button)
         self.preview_label = ttk.Label(preview_bar, style="Card.Small.TLabel")
-        self.preview_label.pack(side="right")
+        self.preview_label.pack(side="right", padx=(0, 6))  # nach den Knöpfen: schrumpft zuerst
         self.canvas = tk.Canvas(pface, highlightthickness=0, borderwidth=0, height=100)
         design.register(self.canvas, background="preview_bg")
         self.canvas.pack(fill="both", expand=True)
@@ -694,11 +703,76 @@ class ReviewPanel:
         if self.current:
             scan = self.results[self.current[0]].scans[self.current[1]]
             title = f"Seite {scan.page_label} zuordnen"
-            where = f"{self.results[self.current[0]].title} · Seite {scan.page_label}"
+            where = f"Seite {scan.page_label}"
         else:
             title, where = "Seite zuordnen", ""
         self.editor_title.configure(text=title)
         self.preview_label.configure(text=where)
+        self._update_rotate_buttons()
+
+    def _rotatable(self) -> bool:
+        return bool(self.current) and not self.app.busy and \
+            can_rotate(self.results[self.current[0]].scans[self.current[1]])
+
+    def _update_rotate_buttons(self) -> None:
+        state = "normal" if self._rotatable() else "disabled"
+        for button in self.rotate_buttons:
+            button.configure(state=state)
+
+    def _rotate_hint(self, text: str) -> Optional[str]:
+        if self.current and not can_rotate(self.results[self.current[0]].scans[self.current[1]]):
+            return "Bereiche einer geteilten Seite lassen sich nicht drehen"
+        return f"{text} und neu lesen" if self.current else None
+
+    # --- Drehen ---------------------------------------------------------------
+
+    def rotate_page(self, delta: int) -> None:
+        """Ganze Seite drehen und im Hintergrund neu lesen; die Drehung wird als Korrektur gemerkt."""
+        if not self._rotatable():
+            return
+        d, i = self.current
+        result = self.results[d]
+        scan = result.scans[i]
+        angle = (scan.rotation + delta) % 360
+        self.app.set_busy(True)
+        self._update_rotate_buttons()
+        self.app.set_progress(None, indeterminate=True)
+        self.app.status_text.set(f"Seite {scan.page_label} wird gedreht und neu gelesen …")
+
+        def work() -> None:
+            try:
+                document = open_document(result.source)
+                try:
+                    new_scan = read_page_rotated(document, scan, angle)
+                finally:
+                    document.close()
+            except Exception as exc:  # pragma: no cover - UI path
+                self.app.post(lambda: self._rotation_done(d, i, result, None, str(exc)))
+                return
+            self.app.post(lambda: self._rotation_done(d, i, result, new_scan))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _rotation_done(self, d: int, i: int, result: DocumentResult, scan: Optional[PageScan],
+                       error: str = "") -> None:
+        self.app.set_progress(None)
+        if scan is None or d >= len(self.results) or self.results[d] is not result:
+            self.app.set_busy(False)
+            self._update_rotate_buttons()
+            if error:
+                self.app.status_text.set(f"Drehen fehlgeschlagen: {error}")
+            return
+        replace_scan(result, i, scan)
+        self.app.memory.remember_rotation(result, scan.page_index, scan.rotation)
+        self._refresh_document(d)
+        self._update_summary()
+        if hasattr(self.app, "update_steps"):
+            self.app.update_steps()
+        self.app.set_busy(False)
+        self._select((d, i))
+        analysis = self.analyses[d][i]
+        found = f"erkannt: {self._display_name(d, analysis)}" if not analysis.needs_review else "bitte zuordnen"
+        self.app.status_text.set(f"Seite {scan.page_label} gedreht, {found}")
 
     def _set_state(self, widget: tk.Widget, state: str) -> None:
         if isinstance(widget, (tk.Frame, ttk.Frame)):
