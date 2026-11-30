@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 APP_NAME = "PDF-Notes"
 
@@ -36,6 +36,19 @@ class Settings:
     correct_photos: bool = True
     custom_instruments: str = ""
     last_input_dir: str = ""
+    # Export (Phase 3)
+    export_parts: bool = True  # Einzelstimmen
+    naming_template: str = "{Titel} - {Instrument} - {Stimme}"
+    naming_language: str = "de"
+    tuning_style: str = "de"
+    metadata: bool = True
+    optimize: bool = False
+    write_reports: bool = True
+    books: bool = False
+    program_name: str = ""
+    musician_folders: bool = False
+    musician_books: bool = True
+    band: List[dict] = field(default_factory=list)  # Besetzung: je Zeile Name, Instrument, Stimmung, Stimme …
 
 
 def settings_path() -> Path:

@@ -86,7 +86,10 @@ class ReviewPanel:
     # --- Aufbau ---------------------------------------------------------------
 
     def _build(self, parent: tk.Widget) -> None:
-        tk.Label(parent, textvariable=self.summary, anchor="w", fg="blue").pack(fill="x", padx=8, pady=(8, 4))
+        header = tk.Frame(parent)
+        header.pack(fill="x", padx=8, pady=(8, 4))
+        tk.Label(header, textvariable=self.summary, anchor="w", fg="blue").pack(side="left", fill="x", expand=True)
+        tk.Button(header, text="Weiter zum Export →", command=lambda: self.app.notebook.select(2)).pack(side="right")
 
         panes = ttk.PanedWindow(parent, orient="horizontal")
         panes.pack(fill="both", expand=True, padx=8)
@@ -134,7 +137,6 @@ class ReviewPanel:
         self._build_editor(right)
         panes.add(right, weight=2)
 
-        self._build_export_row(parent)
 
     def _build_editor(self, parent: tk.Widget) -> None:
         self.editor = tk.LabelFrame(parent, text="Seite zuordnen", padx=8, pady=6)
@@ -182,25 +184,6 @@ class ReviewPanel:
 
         self.editor.bind_all("<Return>", self._on_return, add="+")
         self._set_editor_enabled(False)
-
-    def _build_export_row(self, parent: tk.Widget) -> None:
-        app = self.app
-        row = tk.LabelFrame(parent, text="Export", padx=8, pady=6)
-        row.pack(fill="x", padx=8, pady=8)
-        line1 = tk.Frame(row)
-        line1.pack(fill="x")
-        tk.Label(line1, text="Export-Ordner").pack(side="left")
-        tk.Entry(line1, textvariable=app.output_dir).pack(side="left", fill="x", expand=True, padx=6)
-        tk.Button(line1, text="Ordner", command=app.choose_output_dir).pack(side="left")
-        line2 = tk.Frame(row)
-        line2.pack(fill="x", pady=(6, 0))
-        tk.Label(line2, text="Format").pack(side="left")
-        tk.OptionMenu(line2, app.export_format, "pdf", "png").pack(side="left", padx=(4, 12))
-        tk.Checkbutton(line2, text="Ordner pro Stück", variable=app.group_by_title).pack(side="left")
-        tk.Checkbutton(line2, text="Ordner pro Instrument", variable=app.group_by_instrument).pack(side="left", padx=8)
-        tk.Checkbutton(line2, text="Kopien derselben Stimme nur einmal", variable=app.skip_copies).pack(side="left")
-        self.export_button = tk.Button(line2, text="Exportieren", width=16, command=app.export)
-        self.export_button.pack(side="right")
 
     # --- Daten laden und anzeigen ---------------------------------------------
 

@@ -20,7 +20,7 @@ eine Warnung an, und Umlaute („Flöte", „Flügelhorn") werden deutlich schle
 python -m pdf_notes
 ```
 
-Die App arbeitet in zwei Schritten, je ein Reiter:
+Die App hat vier Reiter:
 
 **1. Dateien & Analyse**
 - Dateien oder ganze Ordner hinzufügen (optional mit Unterordnern). Die Liste lässt sich per Klick
@@ -40,7 +40,7 @@ Die App arbeitet in zwei Schritten, je ein Reiter:
 - Bereits gelesene Dateien kommen aus dem Zwischenspeicher und sind in rund einer Sekunde fertig
   (`%LOCALAPPDATA%\PDF-Notes\cache`; erkannt am Dateiinhalt, Umbenennen schadet nicht).
 
-**2. Prüfen & Exportieren**
+**2. Prüfen**
 - Alle Seiten mit ihrer Zuordnung. Unsichere Seiten sind gelb mit ⚠ markiert; nach der Analyse ist die
   erste davon ausgewählt. „Nur zu prüfende Seiten" blendet den Rest aus.
 - Vorschau der ausgewählten Seite (Kopfbereich oder ganze Seite) und der erkannte Text.
@@ -48,9 +48,31 @@ Die App arbeitet in zwei Schritten, je ein Reiter:
   **Folgeseite** der vorherigen Stimme, **Besetzungsliste** oder **ignorieren**. Enter übernimmt und
   springt zur nächsten ⚠-Seite. „Automatik wiederherstellen" macht eine Änderung rückgängig.
   Auch der Titel des Stücks ist änderbar.
-- **Export:** Ordner pro Stück (`Export-Ordner/<Stücktitel>/`, Titel aus der Erkennung) und/oder pro
-  Instrument, Kopien derselben Stimme optional nur einmal:
+- „Weiter zum Export →" führt zum nächsten Reiter.
+
+**3. Export**
+- **Ziel:** Einzelstimmen als PDF oder PNG, Ordner pro Stück und/oder Instrument, Kopien optional nur einmal:
   `Export-Ordner/Mein Heimatland/Klarinette/Mein Heimatland - Klarinette in B - 2. Stimme.pdf`
+- **Dateinamen-Vorlage** mit Platzhaltern `{Titel} {Instrument} {Instrumentname} {Stimmung} {Stimme}
+  {Schlüssel} {Komponist}`; leere Felder fallen samt Trennzeichen weg. Instrumentnamen und Stimmen auf
+  Deutsch oder Englisch („Clarinet in Bb – 1st"), Stimmung als B/Es oder Bb/Eb. Ein Beispiel wird live angezeigt.
+- **PDF-Metadaten:** Titel, Komponist und Stimme stehen in jeder PDF (Notenapps wie forScore oder
+  MobileSheets können sie anzeigen).
+- **Für Tablets optimieren:** reines Schwarzweiß mit ausgeglichener Beleuchtung (Schatten und vergilbtes
+  Papier werden weiß) und knappem Rand. Die Dateien werden 3- bis 25-mal kleiner. Dauert pro Seite etwas länger.
+- **Übersicht als CSV** (`Übersicht.csv`, öffnet direkt in Excel): jede Stimme mit Herkunft und Datei;
+  `Vollständigkeit.csv`: Abgleich mit der Besetzungsliste im PDF („1 x Partitur – fehlt").
+- **Programm:** Reihenfolge der Stücke festlegen (↑/↓), dann
+  - **Mappe pro Stimme**: alle Stücke in einer PDF mit Lesezeichen pro Stück (Ordner `Mappen`). Eine Stimme
+    „1.+2." kommt in beide Mappen, eine Stimme ohne Nummer in alle nummerierten.
+  - **Ordner pro Musiker** laut Besetzung (Ordner `Musiker/<Name>`), optional mit persönlicher Mappe.
+- **Prüfbericht** vor dem Export: offene ⚠-Seiten, Lücken laut Besetzungsliste und laut Besetzung
+  („Bugler's Holiday: keine Stimme für Ben (Horn in F – 3. Stimme)").
+
+**4. Besetzung**
+- Eine Zeile pro Musiker und Stimme (Name, Instrument, Stimmung, Stimme, Schlüssel, Solo); wer mehrere Stimmen
+  spielt, bekommt mehrere Zeilen. Gleichwertige Bezeichnungen werden berücksichtigt (Bass = Tuba,
+  Bariton = Euphonium).
 
 Einstellungen (Ordner, Optionen, eigene Instrumente) bleiben über Neustarts erhalten
 (`%APPDATA%\PDF-Notes\settings.json`).

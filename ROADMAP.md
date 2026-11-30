@@ -33,19 +33,21 @@ Umgesetzt am 30.11.2026.
 
 Offen: Die Foto-Korrektur ist bisher nur mit nachgestellten Fotos getestet, nicht mit echten Handyfotos.
 
-## Phase 3 – Ausgabe für Tablet und Verteilung
+## Phase 3 – Ausgabe für Tablet und Verteilung ✅
 
-Ziel: Fertige Stimmen ohne Nacharbeit in die Tablet-Notenapp bzw. an die Musiker.
+Umgesetzt am 30.11.2026 (Reiter „3. Export" und „4. Besetzung").
 
-| Funktion | Nutzen | Aufwand |
-|---|---|---|
-| **Vollständigkeitsprüfung** | Abgleich mit der Besetzungsliste im PDF: „fehlt: 3. Horn in F" (wie bei Bugler's Holiday) | S |
-| **Übersicht als CSV/Excel** | Welche Stimmen gibt es zu welchem Stück? | S |
-| **Dateinamen-Vorlage** | z. B. `{Instrument} {Stimme} - {Titel}`; Wahl B/Bb, deutsch/englisch | S |
-| **PDF-Metadaten** | Titel, Komponist, Instrument in die PDF schreiben (forScore und MobileSheets lesen sie aus) | S |
-| **Für Tablets optimieren** | Ränder zuschneiden, Kontrast verbessern, Dateigröße verkleinern | M |
-| **Mappen pro Instrument** | Alle Stücke eines Programms (z. B. „Jahresprogramm 2026") pro Stimme in **einer** PDF, in Programmreihenfolge | M |
-| **Verteilung pro Musiker** | Besetzung pflegen (Name → Stimme); Export legt je Musiker einen Ordner an; Stimmen wie „1.+2." landen bei beiden | M |
+| Funktion | Umsetzung |
+|---|---|
+| **Vollständigkeitsprüfung** | gegen die Besetzungsliste im PDF und gegen die eigene Besetzung; im Prüfbericht und als CSV |
+| **Übersicht als CSV** | `Übersicht.csv`, Semikolon und UTF-8 mit BOM (öffnet direkt in Excel) |
+| **Dateinamen-Vorlage** | Platzhalter, Deutsch/Englisch, B/Bb |
+| **PDF-Metadaten** | Titel, Komponist (Mehrheit über alle Seiten), Stimme |
+| **Für Tablets optimieren** | Schwarzweiß mit Lichtausgleich und Randbeschnitt, 3- bis 25-mal kleinere Dateien |
+| **Mappen pro Stimme** | alle Stücke in Programmreihenfolge, Lesezeichen pro Stück |
+| **Verteilung pro Musiker** | Ordner pro Musiker, optional persönliche Mappe; mehrere Stimmen pro Musiker möglich |
+
+Offen: Ob forScore/MobileSheets die Metadaten-Felder genau so übernehmen, ist nicht auf einem Tablet geprüft.
 
 ## Phase 4 – Erkennung verbessern
 

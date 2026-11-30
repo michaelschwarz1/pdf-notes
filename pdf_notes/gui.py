@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import queue
 import sys
 import threading
@@ -12,8 +11,10 @@ from pathlib import Path
 from typing import Callable, Dict, List
 
 from .cache import OcrCache
-from .core import DocumentResult, analyze_source, export_document, register_instrument
+from .core import DocumentResult, analyze_source, register_instrument
 from .ocr import configure_ocr
+from .band_tab import BandPanel
+from .export_tab import ExportPanel
 from .review import ReviewPanel
 from .settings import Settings, cache_dir, load_settings, save_settings
 from .sources import IMAGE_EXTENSIONS, Source, find_inputs, group_sources
@@ -68,10 +69,17 @@ class PdfNotesApp:
         self.notebook.pack(fill="both", expand=True)
         files_tab = tk.Frame(self.notebook, padx=12, pady=12)
         review_tab = tk.Frame(self.notebook)
+        export_tab = tk.Frame(self.notebook)
+        band_tab = tk.Frame(self.notebook)
         self.notebook.add(files_tab, text="1. Dateien & Analyse")
-        self.notebook.add(review_tab, text="2. Prüfen & Exportieren")
+        self.notebook.add(review_tab, text="2. Prüfen")
+        self.notebook.add(export_tab, text="3. Export")
+        self.notebook.add(band_tab, text="4. Besetzung")
         self._build_files_tab(files_tab)
         self.review = ReviewPanel(review_tab, self)
+        self.exporter = ExportPanel(export_tab, self)
+        self.band = BandPanel(band_tab, self)
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         warning = configure_ocr().warning
@@ -202,7 +210,7 @@ class PdfNotesApp:
         self.busy = busy
         state = "disabled" if busy else "normal"
         self.analyze_button.config(state=state)
-        self.review.export_button.config(state=state)
+        self.exporter.export_button.config(state=state)
         if not busy:
             self.review.show_preview()
 
@@ -250,54 +258,14 @@ class PdfNotesApp:
         if not results:
             self.status_text.set("Keine Datei konnte analysiert werden.")
             return
-        self.status_text.set(f"Analyse fertig: {len(results)} Dateien. Weiter im Reiter „Prüfen & Exportieren“.")
+        self.status_text.set(f"Analyse fertig: {len(results)} Stücke. Weiter im Reiter „Prüfen“.")
         self.review.load(results)
+        self.exporter.load()
         self.notebook.select(1)
 
-    # --- Export -----------------------------------------------------------------
-
-    def export(self) -> None:
-        results = self.review.results
-        if not results:
-            messagebox.showinfo("Hinweis", "Bitte zuerst Dateien analysieren.")
-            return
-        open_reviews = self.review.review_count()
-        if open_reviews and not messagebox.askyesno(
-            "Noch nicht alles geprüft",
-            f"{open_reviews} Seiten sind noch mit ⚠ markiert und werden so exportiert, wie sie erkannt wurden.\n\n"
-            "Trotzdem exportieren?",
-        ):
-            return
-        output_dir = Path(self.output_dir.get())
-        options = dict(
-            export_format=self.export_format.get(),
-            group_by_title=self.group_by_title.get(),
-            group_by_instrument=self.group_by_instrument.get(),
-            skip_copies=self.skip_copies.get(),
-        )
-        self.save_settings()
-        self.set_busy(True)
-        self.review.summary.set("Exportiere …")
-
-        def work() -> None:
-            exported, errors, used = 0, [], set()
-            for result in results:
-                try:
-                    exported += export_document(result, output_dir, used=used, **options)
-                except Exception as exc:  # pragma: no cover - UI path
-                    errors.append(f"{result.name}: {exc}")
-            self.post(lambda: self._export_done(output_dir, exported, errors))
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _export_done(self, output_dir: Path, exported: int, errors: List[str]) -> None:
-        self.set_busy(False)
-        self.review.refresh_all()
-        message = f"{exported} Stimmen nach {output_dir} exportiert."
-        if errors:
-            messagebox.showerror("Export mit Fehlern", message + "\n\nFehler:\n" + "\n".join(errors))
-        elif hasattr(os, "startfile") and messagebox.askyesno("Export fertig", message + "\n\nOrdner öffnen?"):
-            os.startfile(output_dir)  # type: ignore[attr-defined]
+    def _on_tab_changed(self, _event=None) -> None:
+        if self.notebook.index("current") == 2:  # Export: Prüfbericht nach Korrekturen aktualisieren
+            self.exporter.refresh()
 
     # --- Einstellungen ----------------------------------------------------------
 
@@ -313,6 +281,12 @@ class PdfNotesApp:
         s.use_cache = self.use_cache.get()
         s.correct_photos = self.correct_photos.get()
         s.custom_instruments = self.custom_instruments.get()
+        e = self.exporter
+        s.export_parts, s.naming_template = e.export_parts.get(), e.template.get()
+        s.naming_language, s.tuning_style = e.language.get(), e.tuning_style.get()
+        s.metadata, s.optimize, s.write_reports = e.metadata.get(), e.optimize.get(), e.write_reports.get()
+        s.books, s.program_name = e.books.get(), e.program_name.get()
+        s.musician_folders, s.musician_books = e.musician_folders.get(), e.musician_books.get()
         try:
             save_settings(s)
         except OSError:  # pragma: no cover - z. B. schreibgeschütztes Profil

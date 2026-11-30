@@ -16,6 +16,7 @@ from .layout import HeaderInfo, analyze_words
 from .ocr import OcrWord, ocr_words, render_region, staff_lines_horizontal
 from .regions import find_regions, is_multi_part_header
 from .sources import Source, open_document
+from .export import export_document, export_root, unique_path  # noqa: F401 (Teil der API)
 
 HEADER_FRACTION = 0.22  # oberer Seitenanteil, in dem Titel und Stimme fast immer stehen
 REVIEW_THRESHOLD = 0.85  # darunter wird eine Seite in der Ausgabe zur Prüfung markiert
@@ -114,10 +115,13 @@ class PageScan:
 
 @dataclass
 class Part:
-    name: str
+    name: str  # Standardname (Prüfansicht); beim Export gilt die Dateinamen-Vorlage
     pages: List[int] = field(default_factory=list)
     folder: Optional[str] = None
     copy_number: int = 1
+    label: Optional[PartLabel] = None  # Merkmale der Stimme; None bei Besetzungsliste/unbekannt
+    kind: str = "part"  # part | roster | unknown
+    page_label: str = ""  # erste Seite, z. B. "3 oben links"
 
 
 def format_voice(voice: str) -> str:
@@ -348,7 +352,8 @@ def document_title(scans: Sequence[PageScan], fallback: str) -> str:
         return fallback
     winner = Counter(fold(t) for t in titles).most_common(1)[0][0]
     title = _tidy_title(Counter(t for t in titles if fold(t) == winner).most_common(1)[0][0])
-    if fallback and not _similar(title, fallback):
+    # Ein verkürzter Dateiname ("Bugler.pdf" für "Bugler's Holiday") darf den Titel nicht ersetzen.
+    if fallback and not _similar(title, fallback) and not _contains_fuzzy(fold(title), fold(fallback), 0.85):
         target = fold(fallback)
         hits = sum(
             any(_contains_fuzzy(fold(p.text), target, 0.7) for p in s.header.phrases) for s in scans
@@ -356,6 +361,15 @@ def document_title(scans: Sequence[PageScan], fallback: str) -> str:
         if hits >= len(scans) / 2:
             return fallback
     return title
+
+
+def document_composer(scans: Sequence[PageScan]) -> str:
+    """Häufigste Komponistenangabe ("von …", unter "Musik:") über alle Seiten."""
+    names = [s.composer.strip(" ,.;/") for s in scans if len(fold(s.composer)) >= 4]
+    if not names:
+        return ""
+    winner = Counter(fold(n) for n in names).most_common(1)[0][0]
+    return Counter(n for n in names if fold(n) == winner).most_common(1)[0][0]
 
 
 def _similar(a: str, b: str) -> bool:
@@ -513,7 +527,10 @@ def assemble_parts(
             name = f"{name} ({analysis.copy_number})"
         analysis.output_name = name
 
-        current, current_analysis = Part(name, [index], folder, analysis.copy_number), analysis
+        kind = {"besetzung": "roster", "unbekannt": "unknown"}.get(analysis.source, "part")
+        label = decision.label if kind == "part" else None
+        current = Part(name, [index], folder, analysis.copy_number, label, kind, scan.page_label)
+        current_analysis = analysis
         parts.append(current)
         analyses.append(analysis)
     return analyses, parts
@@ -521,80 +538,6 @@ def assemble_parts(
 
 def build_parts(scans: Sequence[PageScan], title: str) -> Tuple[List[PageAnalysis], List[Part]]:
     return assemble_parts(scans, classify_pages(scans, title), title)
-
-
-# --- Export ------------------------------------------------------------------
-
-
-def export_units_as_pdf(document, units: Sequence[PageScan], output_path: str | Path) -> None:
-    """Ganze Seiten werden unverändert übernommen, Seitenbereiche als eigene Seite zugeschnitten."""
-    import fitz  # type: ignore
-
-    new_document = fitz.open()
-    for unit in units:
-        if unit.clip is None:
-            new_document.insert_pdf(document, from_page=unit.page_index, to_page=unit.page_index)
-            if unit.rotation:
-                new_page = new_document[-1]
-                new_page.set_rotation((new_page.rotation + unit.rotation) % 360)
-        else:
-            source = document[unit.page_index]
-            clip = _unrotated_clip(source, fitz.Rect(unit.clip))
-            # Im ungedrehten Raum zuschneiden und die Drehung der Vorlage übernehmen: so sieht der
-            # Ausschnitt genauso aus wie auf der Originalseite.
-            page = new_document.new_page(width=clip.width, height=clip.height)
-            page.show_pdf_page(page.rect, document, unit.page_index, clip=clip)
-            page.set_rotation(source.rotation)
-    new_document.save(output_path, garbage=3, deflate=True)
-    new_document.close()
-
-
-def _unrotated_clip(page, clip):
-    """``show_pdf_page`` erwartet den Ausschnitt im ungedrehten Seitenraum; ``clip`` ist im gedrehten."""
-    return (clip * page.derotation_matrix).normalize() if page.rotation else clip
-
-
-def export_unit_as_png(document, unit: PageScan, output_path: str | Path) -> None:
-    import fitz  # type: ignore
-
-    page = document[unit.page_index]
-    clip = fitz.Rect(unit.clip) if unit.clip else None
-    page.get_pixmap(matrix=fitz.Matrix(2, 2).prerotate(unit.rotation), clip=clip, alpha=False).save(output_path)
-
-
-def export_root(export_dir: str | Path, title: str, group_by_title: bool) -> Path:
-    """Zielordner eines Stücks: direkt im Export-Ordner oder in einem Unterordner mit dem Stücktitel."""
-    root = Path(export_dir)
-    return root / _sanitize_component(title, default="Unbekanntes Werk") if group_by_title else root
-
-
-def unique_path(path: Path, used: set) -> Path:
-    """Innerhalb eines Exportlaufs nichts überschreiben: zwei Stücke mit gleichem Titel (z. B. zwei
-    Ausgaben) erzeugen sonst gleichnamige Dateien. Ein Doppel bekommt " (2)", " (3)" … angehängt."""
-    candidate, number = path, 2
-    while str(candidate).lower() in used:
-        candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
-        number += 1
-    used.add(str(candidate).lower())
-    return candidate
-
-
-def export_parts(document, parts: Sequence[Part], scans: Sequence[PageScan], root: Path,
-                 export_format: str = "pdf", group_by_instrument: bool = False,
-                 used: Optional[set] = None) -> None:
-    used = used if used is not None else set()
-    root.mkdir(parents=True, exist_ok=True)
-    extension = "png" if str(export_format).lower() == "png" else "pdf"
-    for part in parts:
-        folder = root / _sanitize_component(part.folder, part.folder) if group_by_instrument and part.folder else root
-        folder.mkdir(parents=True, exist_ok=True)
-        units = [scans[i] for i in part.pages]
-        if extension == "pdf":
-            export_units_as_pdf(document, units, unique_path(folder / f"{part.name}.pdf", used))
-        else:
-            for k, unit in enumerate(units, start=1):
-                suffix = f" - Seite {k}" if len(units) > 1 else ""
-                export_unit_as_png(document, unit, unique_path(folder / f"{part.name}{suffix}.png", used))
 
 
 # --- Hauptablauf -------------------------------------------------------------
@@ -608,6 +551,7 @@ class DocumentResult:
     scans: List[PageScan]
     title: str
     decisions: List[PageDecision]
+    composer: str = ""
 
     @property
     def path(self) -> Path:
@@ -646,7 +590,7 @@ def analyze_source(
     if cache:
         cache.save(key, store)
     title = document_title(scans, fallback=source.name)
-    return DocumentResult(source, scans, title, classify_pages(scans, title))
+    return DocumentResult(source, scans, title, classify_pages(scans, title), document_composer(scans))
 
 
 def analyze_pdf(
@@ -658,31 +602,6 @@ def analyze_pdf(
 ) -> DocumentResult:
     """Eine einzelne Datei (PDF oder Bild) analysieren."""
     return analyze_source(Source.from_path(pdf_path), page_limit, use_ocr, progress, cache)
-
-
-def export_document(
-    result: DocumentResult,
-    export_dir: str | Path,
-    export_format: str = "pdf",
-    group_by_title: bool = False,
-    group_by_instrument: bool = False,
-    skip_copies: bool = False,
-    used: Optional[set] = None,
-) -> int:
-    """Exportiert alle Stimmen eines Dokuments; liefert die Zahl der exportierten Stimmen.
-
-    ``used`` sammelt die Dateinamen eines Exportlaufs über mehrere Dokumente hinweg.
-    """
-    _, parts = result.assemble()
-    if skip_copies:
-        parts = [p for p in parts if p.copy_number == 1]
-    document = open_document(result.source)
-    try:
-        root = export_root(export_dir, result.title, group_by_title)
-        export_parts(document, parts, result.scans, root, export_format, group_by_instrument, used)
-    finally:
-        document.close()
-    return len(parts)
 
 
 def extract_from_pdf(
