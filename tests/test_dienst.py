@@ -1,6 +1,7 @@
 """JSON-Format des Erkennungsdienstes (python -m pdf_notes.dienst)."""
 
 import json
+import os
 import threading
 import unittest
 import urllib.error
@@ -9,7 +10,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from pdf_notes.core import DocumentResult, PageScan, classify_pages, document_title
-from pdf_notes.dienst import _Handler, ergebnis_als_dict
+from pdf_notes.dienst import LIZENZ, QUELLTEXT_STANDARD, _Handler, ergebnis_als_dict, quelle
 from pdf_notes.layout import analyze_words
 from pdf_notes.ocr import OcrWord
 from pdf_notes.sources import Source
@@ -77,7 +78,25 @@ class HttpTests(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code
 
+    def test_nennt_lizenz_und_quellcode(self):
+        with urllib.request.urlopen(self.basis + "/quelle") as r:
+            daten = json.loads(r.read())
+        self.assertEqual(daten, {"lizenz": "AGPL-3.0-or-later", "quelltext": QUELLTEXT_STANDARD})
+
     def test_lehnt_falsche_eingaben_ab(self):
         self.assertEqual(self._status("/analyse", b"kein pdf"), 415)
         self.assertEqual(self._status("/unbekannt", b"%PDF-"), 404)
         self.assertEqual(self._status("/unbekannt"), 404)
+
+
+class QuelleTests(unittest.TestCase):
+    def test_quelle_aus_umgebung(self):
+        alt = os.environ.get("PDF_NOTES_QUELLTEXT")
+        os.environ["PDF_NOTES_QUELLTEXT"] = "https://example.org/fork"
+        try:
+            self.assertEqual(quelle(), {"lizenz": LIZENZ, "quelltext": "https://example.org/fork"})
+        finally:
+            if alt is None:
+                del os.environ["PDF_NOTES_QUELLTEXT"]
+            else:
+                os.environ["PDF_NOTES_QUELLTEXT"] = alt

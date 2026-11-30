@@ -118,8 +118,8 @@ Das Skript legt eine eigene Build-Umgebung (`.venv-build`) an und übernimmt aus
 nur die DLLs, die `tesseract.exe` tatsächlich lädt. Danach testet es die fertige `.exe` mit leerem `PATH`
 an einem Beispiel-PDF aus `example-files/`. Voraussetzung auf dem Build-Rechner: Python und Tesseract.
 
-Lizenzhinweis: PyMuPDF steht unter der AGPL, Tesseract unter Apache 2.0 (Lizenztext liegt im Paket).
-Wer die `.exe` weitergibt, muss den Quellcode dieses Programms zugänglich machen.
+Lizenzhinweis: siehe [Lizenz](#lizenz). Die `.exe` enthält außerdem Tesseract (Apache 2.0) und
+`pillow-heif` für HEIC-Fotos; dessen Wheels bringen den Encoder x265 (GPL-2.0) mit.
 
 ## Wie die Erkennung funktioniert
 
@@ -172,3 +172,19 @@ Beispiel-PDFs (131 Seiten). Jede Regeländerung wird gegen diese Daten geprüft.
 ## Nächste Schritte
 
 Siehe [ROADMAP.md](ROADMAP.md).
+
+## Lizenz
+
+Copyright (C) 2026 Michael Schwarz
+
+pdf-notes ist freie Software unter der **GNU Affero General Public License, Version 3 oder später**
+(AGPL-3.0-or-later), siehe [LICENSE](LICENSE). Grund ist PyMuPDF, das selbst unter der AGPL steht.
+
+Was das praktisch heißt:
+
+- Wer pdf-notes weitergibt (Quellcode oder `.exe`), gibt es unter derselben Lizenz und mit Quellcode weiter.
+- Wer den Dienst (`python -m pdf_notes.dienst`, Docker-Image) über ein Netzwerk anbietet, nennt den Nutzern
+  den Quellcode. Der Dienst liefert Lizenz und Adresse unter `GET /quelle`, in `GET /gesundheit` und in
+  jeder Analyse (`lizenz`, `quelltext`). Wer eine geänderte Fassung betreibt, setzt `PDF_NOTES_QUELLTEXT`
+  auf die Adresse des geänderten Quellcodes.
+- Programme, die den Dienst nur über HTTP aufrufen (z. B. Capellio), sind davon nicht betroffen.

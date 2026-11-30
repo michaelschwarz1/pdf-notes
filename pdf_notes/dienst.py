@@ -5,10 +5,14 @@ Nimmt eine PDF entgegen und liefert die Analyse als JSON: Titel, Komponist und j
 nichts; das Zerlegen übernimmt der Aufrufer.
 
     python -m pdf_notes.dienst datei.pdf          # Ergebnis auf der Standardausgabe
-    python -m pdf_notes.dienst --port 8000        # HTTP: POST /analyse (Body = PDF), GET /gesundheit
+    python -m pdf_notes.dienst --port 8000        # HTTP: POST /analyse (Body = PDF), GET /gesundheit, GET /quelle
 
 Der HTTP-Teil nutzt nur die Standardbibliothek und ist für ein internes Netz gedacht (Docker),
 nicht für das offene Internet.
+
+Lizenz: AGPL-3.0-or-later (siehe LICENSE). Wer den Dienst über ein Netzwerk anbietet, nennt den
+Nutzern den Quellcode; der Dienst liefert die Adresse unter GET /quelle und in jeder Antwort mit.
+Wer ihn verändert betreibt, setzt PDF_NOTES_QUELLTEXT auf die Adresse seines geänderten Quellcodes.
 """
 
 from __future__ import annotations
@@ -32,6 +36,8 @@ from .ocr import configure_ocr
 log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
+LIZENZ = "AGPL-3.0-or-later"
+QUELLTEXT_STANDARD = "https://github.com/michaelschwarz1/pdf-notes"
 MAX_BYTES = 100 * 1024 * 1024
 # OCR belegt viele Kerne; mehrere Analysen gleichzeitig machen jede nur langsamer.
 _ANALYSE_SPERRE = threading.Semaphore(int(os.environ.get("PDF_NOTES_PARALLEL", "1")))
@@ -94,7 +100,13 @@ def ergebnis_als_dict(result: DocumentResult, seiten: List[Dict[str, float]]) ->
         "komponist": result.composer or None,
         "seitenzahl": len(seiten),
         "einheiten": einheiten,
+        **quelle(),
     }
+
+
+def quelle() -> Dict[str, str]:
+    """Lizenz und Adresse des Quellcodes (AGPL § 13: Nutzer im Netzwerk erfahren, wo er liegt)."""
+    return {"lizenz": LIZENZ, "quelltext": os.environ.get("PDF_NOTES_QUELLTEXT") or QUELLTEXT_STANDARD}
 
 
 def analysieren(pfad: str | Path, ganze_seiten: bool = False) -> Dict[str, Any]:
@@ -120,12 +132,14 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:  # noqa: N802 (Name von http.server vorgegeben)
+        if self.path == "/quelle":
+            return self._antwort(200, quelle())
         if self.path != "/gesundheit":
             return self._antwort(404, {"fehler": "Nicht gefunden"})
         ocr = configure_ocr()
         ok = bool(ocr.binary and ocr.languages)
         self._antwort(200 if ok else 503, {
-            "ok": ok, "sprachen": ocr.languages, "hinweis": ocr.warning,
+            "ok": ok, "sprachen": ocr.languages, "hinweis": ocr.warning, **quelle(),
         })
 
     def do_POST(self) -> None:  # noqa: N802

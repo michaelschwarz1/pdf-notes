@@ -16,7 +16,10 @@ RUN chmod 644 /usr/share/tesseract-ocr/5/tessdata/deu.traineddata
 WORKDIR /app
 # Die Oberfläche (Tkinter) und HEIC-Fotos braucht der Dienst nicht
 RUN pip install --no-cache-dir "pymupdf>=1.24.0" "pillow>=10.0.0" "pytesseract>=0.3.10"
+COPY LICENSE ./
 COPY pdf_notes ./pdf_notes
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/michaelschwarz1/pdf-notes"
 
 RUN useradd --system --uid 10001 dienst
 USER dienst
