@@ -15,6 +15,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageOps, ImageSequence
 
+from .fitzlock import FITZ_LOCK
+
 try:  # HEIC/HEIF (iPhone) – optional
     from pillow_heif import register_heif_opener
 
@@ -111,14 +113,16 @@ def images_to_pdf(paths: Sequence[Path], correct_photos: bool = True):
     """Erzeugt ein PDF-Dokument (im Speicher) mit einer Seite je Bild."""
     import fitz  # type: ignore
 
-    document = fitz.open()
+    with FITZ_LOCK:
+        document = fitz.open()
     for path in paths:
         for image in load_images(path):
-            image = prepare_image(image, correct_photos)
+            image = prepare_image(image, correct_photos)  # rechenintensiv, ohne Sperre
             buffer = io.BytesIO()
             image.save(buffer, format="JPEG", quality=88, optimize=True)
-            page = document.new_page(width=PAGE_WIDTH_PT, height=PAGE_WIDTH_PT * image.height / image.width)
-            page.insert_image(page.rect, stream=buffer.getvalue())
+            with FITZ_LOCK:
+                page = document.new_page(width=PAGE_WIDTH_PT, height=PAGE_WIDTH_PT * image.height / image.width)
+                page.insert_image(page.rect, stream=buffer.getvalue())
     return document
 
 
@@ -127,7 +131,8 @@ def open_document(source: Source):
 
     if source.is_images:
         return images_to_pdf(source.paths, source.correct_photos)
-    return fitz.open(source.paths[0])
+    with FITZ_LOCK:
+        return fitz.open(source.paths[0])
 
 
 # --- Fotos entzerren ----------------------------------------------------------

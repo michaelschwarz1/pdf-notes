@@ -85,7 +85,7 @@ Besetzung und Einstellungen als Seitenpanels.
 | **Doppelseiten teilen** ✅ | A3-Scans mit zwei Seiten nebeneinander werden zu einzelnen A4-Seiten (Erkennung am leeren Bund, leere Hälften entfallen); besser auf dem Tablet, abschaltbar für den A3-Druck | M |
 | **Instrumente umbenennen** ✅ | Eigene Bezeichnungen (Kornett → Flügelhorn, Bass → Tuba) als Einstellung; Kornett = Flügelhorn zusätzlich fest als gleichwertig bei der Verteilung | S |
 | **Drag & Drop** ✅ | Dateien und Ordner ins Fenster ziehen, in jedem Schritt (`tkinterdnd2` 0.4.3, tkdnd im Build enthalten); während Analyse/Export abgelehnt | S |
-| **Prüfen während der Analyse** | Bei mehreren Dateien oder Ordnern erscheint jedes fertig analysierte Stück sofort in „Prüfen“; man korrigiert die ersten Stücke, während die restlichen noch laufen. Export erst, wenn alles analysiert ist. Details unten | M |
+| **Prüfen während der Analyse** ✅ | Bei mehreren Dateien oder Ordnern erscheint jedes fertig analysierte Stück sofort in „Prüfen“; man korrigiert die ersten Stücke, während die restlichen noch laufen. Export erst, wenn alles analysiert ist. Details unten | M |
 
 ### Prüfen während der Analyse: Analyse (30.11.2026)
 
@@ -118,6 +118,8 @@ statt auf das Ende der ganzen Analyse zu warten.
 nehmen, solange man prüft. Beim Testen mit großen Ordnern (20+ Stücke) auf Hänger achten (Sperre, Ereignis-Warteschlange).
 
 **Aufwand:** M (2–3 Tage), davon etwa die Hälfte für die PyMuPDF-Sperre und das Testen.
+
+**Umgesetzt:** Stücke gehen einzeln per `post()` an `ReviewPanel.add_result()` (Auswahl, Filter, Suche bleiben), `result_index` wird pro Stück gepflegt; Schritt 2 ist ab dem ersten Stück offen (Badge zählt live, kein automatischer Wechsel), Schritt 3 und „Weiter zum Export“ bleiben bis zum Ende gesperrt, `exporter.load()` und der Sprung nach „Prüfen“ (nur wenn man noch auf Schritt 1 steht) erst in `_analysis_done`. Neue modulweite Sperre `FITZ_LOCK` (`fitzlock.py`, RLock) um alle PyMuPDF-Zugriffe der Analyse (`sources`, `ocr`, `spreads`, `core`) und der Vorschau; gesperrt wird pro Seite bzw. Render-Aufruf, die OCR läuft ohne Sperre. `app.analyzing` (Prüfen erlaubt) ist von `app.busy` (Export, Drehen) getrennt; Drehen ist während der Analyse deaktiviert („Nach der Analyse möglich“), Drag & Drop und neue Analyse bleiben gesperrt. Das Korrektur-Gedächtnis wird vor jedem Stück frisch gezogen (Snapshot im Tk-Thread, der Analyse-Thread wartet darauf). Offen: Zeitmessung und Test mit großen Ordnern (20+ Stücke) auf echter Hardware, OCR-Worker bei geöffneter Prüfansicht nicht reduziert; der Export selbst nutzt `FITZ_LOCK` nicht (läuft nie parallel zur Analyse).
 
 ## Später (ferne Zukunft)
 

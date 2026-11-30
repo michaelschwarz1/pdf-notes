@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 from PIL import Image, ImageTk
 
 from . import design
+from .fitzlock import FITZ_LOCK
 from .sources import open_document
 
 from .core import (
@@ -391,10 +392,59 @@ class ReviewPanel:
         if not self.select_next_review(start=None):
             self._select_first_page()
 
+    def reset(self) -> None:
+        """Leert die Ansicht für eine neue Analyse (danach kommen die Stücke einzeln über ``add_result``)."""
+        self.close_documents()
+        self.results = []
+        self.analyses.clear()
+        self.parts.clear()
+        self._part_counts.clear()
+        self.current = None
+        self.doc = 0
+        self._quiet = True
+        try:
+            self.tree.delete(*self.tree.get_children())
+        finally:
+            self._quiet = False
+        self.filter_var.set("all")
+        self._placeholder = False
+        self.search_var.set("")
+        self._set_placeholder()
+        self._render_all()
+        self._apply_selection()
+        self._update_summary()
+
+    def add_result(self, result: DocumentResult) -> int:
+        """Hängt ein fertig analysiertes Stück an (während die Analyse weiterläuft) und gibt seinen Index zurück.
+
+        Anders als ``load`` bleiben Auswahl, Filter, Suche, angezeigtes Stück und Vorschau unverändert;
+        nur das allererste Stück wird wie bei ``load`` angezeigt. Nur im Tk-Thread aufrufen.
+        """
+        first = not self.results
+        self.results.append(result)
+        d = len(self.results) - 1
+        self._analyze(d)
+        if first:
+            self.doc = 0
+            self._render_all()
+            if not self.select_next_review(start=None):
+                self._select_first_page()
+        else:
+            self._render_header()  # Zähler, Stückliste; die Tabelle des angezeigten Stücks bleibt, wie sie ist
+            self.refresh_empty_hint()
+        self._update_summary()
+        return d
+
+    def refresh_empty_hint(self) -> None:
+        """Hinweis „nichts zu prüfen“ neu aufbauen (neues Stück da, Analyse fertig); die Seitenliste bleibt unberührt."""
+        if self.results and self.empty.winfo_manager():
+            self._render_table(select="keep")
+
     def close_documents(self) -> None:
-        for document in self.fitz_docs.values():
-            document.close()
-        self.fitz_docs.clear()
+        with FITZ_LOCK:
+            for document in self.fitz_docs.values():
+                document.close()
+            self.fitz_docs.clear()
 
     def refresh_all(self) -> None:
         for d in range(len(self.results)):
@@ -528,9 +578,13 @@ class ReviewPanel:
             self.tree_frame.grid()
         elif self.filter_var.get() == "review" and not self._query():
             others = any(self._doc_review(o) for o in range(len(self.results)) if o != d)
-            self._show_empty("check", "In diesem Stück ist nichts zu prüfen",
-                             "Alle Seiten wurden erkannt oder bestätigt." if others else
-                             "Alle Seiten aller Stücke wurden erkannt oder bestätigt.", button=others)
+            if others:
+                text = "Alle Seiten wurden erkannt oder bestätigt."
+            elif getattr(self.app, "analyzing", False):
+                text = "Bisher ist nichts zu prüfen. Die übrigen Stücke werden noch analysiert …"
+            else:
+                text = "Alle Seiten aller Stücke wurden erkannt oder bestätigt."
+            self._show_empty("check", "In diesem Stück ist nichts zu prüfen", text, button=others)
         else:
             self._show_empty("file", "Keine Seite gefunden", "Passe die Suche an oder zeige wieder alle Seiten.")
         target: Optional[str] = None
@@ -567,6 +621,7 @@ class ReviewPanel:
             self.app.set_step_action(2, "Weiter zum Export →", lambda: self.app.show_step(3), filled=False,
                                      enabled=False)
             return
+        analyzing = getattr(self.app, "analyzing", False)
         review = self.review_count()
         manual = sum(a.manual for analyses in self.analyses.values() for a in analyses)
         if review:
@@ -577,6 +632,10 @@ class ReviewPanel:
         if manual:
             self.bar_manual.configure(text=f"·  ✎ {manual} manuell zugeordnet")
             self.bar_manual.pack(side="left", padx=(12, 0))
+        if analyzing:  # Export erst, wenn alle Stücke analysiert sind
+            self.app.set_step_action(2, "Analyse läuft …", lambda: self.app.show_step(3), filled=False,
+                                     enabled=False)
+            return
         self.app.set_step_action(2, "Weiter zum Export →", lambda: self.app.show_step(3), filled=not review,
                                  enabled=True)
 
@@ -711,7 +770,7 @@ class ReviewPanel:
         self._update_rotate_buttons()
 
     def _rotatable(self) -> bool:
-        return bool(self.current) and not self.app.busy and \
+        return bool(self.current) and not self.app.busy and not getattr(self.app, "analyzing", False) and \
             can_rotate(self.results[self.current[0]].scans[self.current[1]])
 
     def _update_rotate_buttons(self) -> None:
@@ -720,6 +779,8 @@ class ReviewPanel:
             button.configure(state=state)
 
     def _rotate_hint(self, text: str) -> Optional[str]:
+        if self.current and getattr(self.app, "analyzing", False):
+            return "Nach der Analyse möglich"
         if self.current and not can_rotate(self.results[self.current[0]].scans[self.current[1]]):
             return "Bereiche einer geteilten Seite lassen sich nicht drehen"
         return f"{text} und neu lesen" if self.current else None
@@ -933,7 +994,7 @@ class ReviewPanel:
             self.canvas.create_text(width // 2, height // 2, text="Seite auswählen", fill=muted,
                                     font=design.FONTS["body"])
             return
-        if self.app.busy:  # PyMuPDF darf nicht gleichzeitig im Export-Thread und hier laufen
+        if self.app.busy:  # Export/Drehen arbeiten ohne FITZ_LOCK; die Analyse dagegen teilt sie sich mit der Vorschau
             self.canvas.create_text(width // 2, height // 2, text="Bitte warten …", fill=muted,
                                     font=design.FONTS["body"])
             return
@@ -941,7 +1002,13 @@ class ReviewPanel:
 
         d, i = self.current
         scan = self.results[d].scans[i]
-        page = self._document(d)[scan.page_index]
+        document = self._document(d)
+        with FITZ_LOCK:  # PyMuPDF ist nicht threadsicher; gesperrt wird nur Seite laden und rendern
+            image = self._render_page(fitz, document[scan.page_index], scan, width, height)
+        self.photo = ImageTk.PhotoImage(image)
+        self.canvas.create_image(width // 2, height // 2, image=self.photo, anchor="center")
+
+    def _render_page(self, fitz, page, scan: PageScan, width: int, height: int) -> Image.Image:
         header_only = self.preview_mode.get() == "header"
         if scan.rotation:
             # Gedreht eingescannte Seite: aufrecht rendern, Kopfbereich danach abschneiden.
@@ -961,5 +1028,4 @@ class ReviewPanel:
             zoom = min((width - 8) / clip.width, (height - 8) / clip.height)
             pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, colorspace=fitz.csRGB, alpha=False)
             image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-        self.photo = ImageTk.PhotoImage(image)
-        self.canvas.create_image(width // 2, height // 2, image=self.photo, anchor="center")
+        return image

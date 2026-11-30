@@ -11,6 +11,8 @@ from typing import List, Optional
 
 from PIL import Image, ImageOps
 
+from .fitzlock import FITZ_LOCK
+
 SPREAD_DPI = 40
 MIN_ASPECT = 1.35  # Breite/Höhe: A4/A3 quer (1,41); Marschbuch-Karten (ca. 1,28) bleiben ganz
 BLANK_COLUMN = 0.012  # so viel dunkler als das hellste Papier darf eine leere Spalte sein (Staub, Rauschen)
@@ -102,8 +104,10 @@ def find_spread(page) -> Optional[Spread]:
     """Doppelseite auf einer PDF-Seite (PyMuPDF) erkennen; Koordinaten wie ``page.rect``."""
     import fitz  # type: ignore
 
-    rect = page.rect
-    if rect.width < MIN_ASPECT * rect.height:
-        return None
-    pix = page.get_pixmap(dpi=SPREAD_DPI, colorspace=fitz.csGRAY, alpha=False)
-    return find_spread_in_image(Image.frombytes("L", (pix.width, pix.height), pix.samples))
+    with FITZ_LOCK:
+        rect = page.rect
+        if rect.width < MIN_ASPECT * rect.height:
+            return None
+        pix = page.get_pixmap(dpi=SPREAD_DPI, colorspace=fitz.csGRAY, alpha=False)
+        image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    return find_spread_in_image(image)

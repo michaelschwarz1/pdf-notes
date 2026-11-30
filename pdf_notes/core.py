@@ -16,6 +16,7 @@ from .layout import HeaderInfo, analyze_words, running_header_label
 from .ocr import OcrWord, ocr_words, render_region, staff_lines_horizontal
 from .regions import find_regions, is_multi_part_header
 from .spreads import Spread, find_spread
+from .fitzlock import FITZ_LOCK
 from .sources import Source, open_document
 from .export import export_document, export_root, unique_path  # noqa: F401 (Teil der API)
 
@@ -168,13 +169,26 @@ def register_instrument(name: str) -> None:
 # --- Seiten lesen ------------------------------------------------------------
 
 
+def _page(document, index: int):
+    """Seite laden (PyMuPDF ist nicht threadsicher, siehe ``fitzlock``)."""
+    with FITZ_LOCK:
+        return document[index]
+
+
+def _page_rect(document, index: int):
+    with FITZ_LOCK:
+        return document[index].rect
+
+
 def _embedded_words(page, top: float, bottom: float) -> List[OcrWord]:
     """Wörter aus einer eingebetteten Textebene (digitale PDFs) – schneller und genauer als OCR."""
-    rect = page.rect
+    with FITZ_LOCK:
+        rect = page.rect
+        raw = page.get_text("words")
     y_min, y_max = rect.y0 + rect.height * top, rect.y0 + rect.height * bottom
     return [
         OcrWord(w[4], w[0], w[1], w[2], w[3], 100.0)
-        for w in page.get_text("words")
+        for w in raw
         if w[4].strip() and y_min <= (w[1] + w[3]) / 2 <= y_max
     ]
 
@@ -193,7 +207,7 @@ def _read_regions(
         if str(index) in store:
             results[index] = words_from_json(store[str(index)])
         else:
-            words = _embedded_words(document[index], top, bottom)
+            words = _embedded_words(_page(document, index), top, bottom)
             info = analyze_words(words) if words else None
             if use_ocr and not (info and (info.label or info.is_roster)):
                 pending.append(index)
@@ -206,9 +220,9 @@ def _read_regions(
     with ThreadPoolExecutor(max_workers=OCR_WORKERS) as pool:
         for start in range(0, len(pending), batch_size):
             batch = pending[start : start + batch_size]
-            images = [render_region(document[i], top, bottom, dpi=OCR_DPI) for i in batch]  # PyMuPDF nicht parallel
+            images = [render_region(_page(document, i), top, bottom, dpi=OCR_DPI) for i in batch]  # je Seite gesperrt
             for index, words in zip(batch, pool.map(ocr_words, images)):
-                words = _to_page_points(words, document[index].rect, top)
+                words = _to_page_points(words, _page_rect(document, index), top)
                 results[index] = words
                 store[str(index)] = words_to_json(words)
             on_progress(len(batch))
@@ -247,7 +261,9 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
     rechte Seite behandeln.
     """
     store = store if store is not None else {}
-    count = len(document) if page_limit is None else min(page_limit, len(document))
+    with FITZ_LOCK:
+        pages = len(document)
+    count = pages if page_limit is None else min(page_limit, pages)
     indices = list(range(count))
     spreads = _find_spreads(document, indices, store) if split_spreads else {}
 
@@ -260,7 +276,7 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
 
     # 2. Ganze Seite lesen, wenn im Kopf keine Stimme steht (Bezeichnung mittig/unten, Besetzungsliste)
     #    oder wenn derselbe Titel mehrfach im Kopf steht (mehrere Stimmen auf einer Seite).
-    multi = {i for i in indices if is_multi_part_header(header_infos[i].phrases, document[i].rect.width)}
+    multi = {i for i in indices if is_multi_part_header(header_infos[i].phrases, _page_rect(document, i).width)}
     if full_pages:  # Option "Ganze Seiten lesen": auch Stimmen untereinander finden
         multi = set(indices)
     multi -= set(spreads)  # Doppelseiten werden an der Mitte geteilt, nicht nach Ankern
@@ -275,7 +291,7 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
 
     scans: List[PageScan] = []
     for i in indices:
-        rect = document[i].rect
+        rect = _page_rect(document, i)
         if i in spreads:
             scans.extend(_spread_scans(i, rect, spreads[i], fulls[i]))
             continue
@@ -310,7 +326,7 @@ def _find_spreads(document, indices: List[int], store: CacheData) -> Dict[int, S
     for i in indices:
         key = str(i)
         if key not in known:
-            spread = find_spread(document[i])
+            spread = find_spread(_page(document, i))
             known[key] = spread.to_json() if spread else None
         spread = Spread.from_json(known[key])
         if spread is not None:
@@ -348,7 +364,9 @@ def _read_rotated(page, angle: int, top: float, bottom: float) -> List[OcrWord]:
     """OCR in gedrehter Ansicht; Koordinaten in Punkt der gedrehten Ansicht."""
     image = render_region(page, top, bottom, dpi=OCR_DPI, rotate=angle)
     scale = 72 / OCR_DPI
-    view_height = (page.rect.width if angle % 180 else page.rect.height)
+    with FITZ_LOCK:
+        rect = page.rect
+    view_height = (rect.width if angle % 180 else rect.height)
     dy = view_height * top
     return [OcrWord(w.text, w.x0 * scale, dy + w.y0 * scale, w.x1 * scale, dy + w.y1 * scale, w.conf)
             for w in ocr_words(image)]
@@ -376,7 +394,7 @@ def detect_rotation(page, current_header: List[OcrWord]) -> int:
 
 
 def _rotated_scan(document, scan: PageScan, rotations: Dict[str, int]) -> PageScan:
-    page = document[scan.page_index]
+    page = _page(document, scan.page_index)
     key = str(scan.page_index)
     if key not in rotations:
         header_words = [w for p in scan.header.phrases for w in p.words]
@@ -400,7 +418,7 @@ def can_rotate(scan: PageScan) -> bool:
 def read_page_rotated(document, scan: PageScan, angle: int) -> PageScan:
     """Ganze Seite in der Lage ``angle`` (Grad, im Uhrzeigersinn wie ``Matrix.prerotate``) neu lesen."""
     angle %= 360
-    page = document[scan.page_index]
+    page = _page(document, scan.page_index)
     header = analyze_words(_read_rotated(page, angle, 0.0, HEADER_FRACTION))
     full = analyze_words(_read_rotated(page, angle, 0.0, 1.0)) if not (header.label or header.is_roster) else None
     return PageScan(header, full, page_index=scan.page_index, rotation=angle)
@@ -424,7 +442,8 @@ def apply_rotations(result: "DocumentResult", rotations: Dict[int, int]) -> int:
         for k, angle in todo:
             replace_scan(result, k, read_page_rotated(document, result.scans[k], angle))
     finally:
-        document.close()
+        with FITZ_LOCK:
+            document.close()
     return len(todo)
 
 
@@ -764,7 +783,8 @@ def analyze_source(
     try:
         scans = scan_document(document, page_limit, use_ocr, progress, store, full_pages, split_spreads)
     finally:
-        document.close()
+        with FITZ_LOCK:
+            document.close()
     if cache:
         cache.save(key, store)
     label_title = title_read_as_label(scans)

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .core import CONTINUATION, IGNORE, REVIEW_THRESHOLD, ROSTER, DocumentResult, analyze_pdf
+from .fitzlock import FITZ_LOCK
 from .instruments import PartLabel
 from .ocr import configure_ocr
 
@@ -102,7 +103,7 @@ def analysieren(pfad: str | Path, ganze_seiten: bool = False) -> Dict[str, Any]:
 
     with _ANALYSE_SPERRE:
         result = analyze_pdf(pfad, full_pages=ganze_seiten)
-    with fitz.open(pfad) as dokument:
+    with FITZ_LOCK, fitz.open(pfad) as dokument:
         seiten = [{"breite": seite.rect.width, "hoehe": seite.rect.height} for seite in dokument]
     return ergebnis_als_dict(result, seiten)
 

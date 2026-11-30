@@ -13,6 +13,8 @@ from typing import List, Optional
 import fitz
 from PIL import Image
 
+from .fitzlock import FITZ_LOCK
+
 try:
     import pytesseract
 except ImportError:  # pragma: no cover
@@ -131,15 +133,16 @@ def render_region(page: fitz.Page, top: float = 0.0, bottom: float = 1.0, dpi: i
     ``rotate`` dreht die Seite vor dem Zuschneiden (PyMuPDF-Konvention: Grad, im Bild im Uhrzeigersinn);
     der Streifen bezieht sich dann auf die gedrehte Ansicht.
     """
-    if rotate:
-        pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72).prerotate(rotate), colorspace=fitz.csGRAY,
-                              alpha=False)
-        image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
-        return image.crop((0, round(image.height * top), image.width, round(image.height * bottom)))
-    rect = page.rect
-    clip = fitz.Rect(rect.x0, rect.y0 + rect.height * top, rect.x1, rect.y0 + rect.height * bottom)
-    pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=fitz.csGRAY, alpha=False)
-    return Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    with FITZ_LOCK:  # PyMuPDF ist nicht threadsicher (Vorschau in „Prüfen“ läuft parallel)
+        if rotate:
+            pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72).prerotate(rotate), colorspace=fitz.csGRAY,
+                                  alpha=False)
+            image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+            return image.crop((0, round(image.height * top), image.width, round(image.height * bottom)))
+        rect = page.rect
+        clip = fitz.Rect(rect.x0, rect.y0 + rect.height * top, rect.x1, rect.y0 + rect.height * bottom)
+        pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=fitz.csGRAY, alpha=False)
+        return Image.frombytes("L", (pix.width, pix.height), pix.samples)
 
 
 def staff_lines_horizontal(page: fitz.Page) -> bool:
@@ -147,8 +150,9 @@ def staff_lines_horizontal(page: fitz.Page) -> bool:
     stärker als über die Spalten; bei einer um 90° gedrehten Seite ist es umgekehrt."""
     import statistics
 
-    pix = page.get_pixmap(dpi=40, colorspace=fitz.csGRAY, alpha=False)
-    image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    with FITZ_LOCK:
+        pix = page.get_pixmap(dpi=40, colorspace=fitz.csGRAY, alpha=False)
+        image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
     rows = image.resize((1, image.height), Image.BOX).tobytes()
     columns = image.resize((image.width, 1), Image.BOX).tobytes()
     return statistics.pstdev(rows) >= statistics.pstdev(columns)

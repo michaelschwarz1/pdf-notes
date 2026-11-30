@@ -48,6 +48,9 @@ Die App hat vier Reiter:
 **2. Prüfen**
 - Alle Seiten mit ihrer Zuordnung. Unsichere Seiten sind gelb mit ⚠ markiert; nach der Analyse ist die
   erste davon ausgewählt. „Nur zu prüfende Seiten" blendet den Rest aus.
+- **Schon während der Analyse prüfen:** Bei mehreren Dateien oder Ordnern erscheint jedes fertige Stück sofort
+  hier; „Prüfen" ist ab dem ersten Stück offen und das ⚠ in der Schrittleiste zählt live mit. Der Export
+  bleibt gesperrt, bis alle Stücke analysiert sind; Seiten drehen geht erst danach.
 - Vorschau der ausgewählten Seite (Kopfbereich oder ganze Seite) und der erkannte Text.
 - Jede Seite lässt sich ändern: **neue Stimme** (Instrument, Stimmung, Stimme, Schlüssel, Solo),
   **Folgeseite** der vorherigen Stimme, **Besetzungsliste** oder **ignorieren**. Enter übernimmt und

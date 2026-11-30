@@ -75,6 +75,7 @@ class StepBar(tk.Canvas):
         self.done = {1: False, 2: False, 3: False}
         self.locked = {1: False, 2: True, 3: True}
         self.badges: Dict[int, Tuple[str, str]] = {}  # Schritt -> (Text, "warn" | "ok")
+        self.tips: Dict[int, str] = {}  # Schritt -> Grund der Sperre (sonst "Erst nach der Analyse")
         self.hover: Optional[int] = None
         self.bind("<Motion>", self._on_motion)
         self.bind("<Leave>", lambda _e: self._set_hover(None))
@@ -83,8 +84,9 @@ class StepBar(tk.Canvas):
         design.on_theme_change(self.redraw)
 
     def update_state(self, current: int, done: Dict[int, bool], locked: Dict[int, bool],
-                     badges: Dict[int, Tuple[str, str]]) -> None:
+                     badges: Dict[int, Tuple[str, str]], tips: Optional[Dict[int, str]] = None) -> None:
         self.current, self.done, self.locked, self.badges = current, done, locked, badges
+        self.tips = tips or {}
         self.redraw()
 
     def _step_at(self, x: int) -> Optional[int]:
@@ -101,7 +103,9 @@ class StepBar(tk.Canvas):
 
     def _tip_text(self) -> Optional[str]:
         number = self._tip_step
-        return "Erst nach der Analyse" if number and self.locked.get(number) else None
+        if not number or not self.locked.get(number):
+            return None
+        return self.tips.get(number, "Erst nach der Analyse")
 
     def _on_motion(self, event) -> None:
         number = self._step_at(event.x)
@@ -230,7 +234,8 @@ class PdfNotesApp:
         self.events: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.checked: Dict[str, bool] = {}
         self.sources: Dict[str, Source] = {}
-        self.busy = False
+        self.busy = False  # exklusive Arbeit (Export, Seite drehen): Vorschau und fast alles andere gesperrt
+        self.analyzing = False  # Analyse läuft: Prüfen ist erlaubt, Export und neue Analyse nicht
         self.current_step = 1
         self.open_panel_name: Optional[str] = None
         self._drawers: Dict[str, tk.Misc] = {}
@@ -259,7 +264,7 @@ class PdfNotesApp:
         self._refresh_go()
         self._refresh_always_box()
         self.dnd_enabled = dnd.attach(
-            root, can_drop=lambda: not self.busy, on_enter=self.show_drop_overlay, on_leave=self.hide_drop_overlay,
+            root, can_drop=lambda: not self.working, on_enter=self.show_drop_overlay, on_leave=self.hide_drop_overlay,
             on_drop=lambda paths: self.add_input_paths(paths, origin="drop"),
             on_refused=lambda: self.status_text.set("Während der Arbeit können keine Noten hinzugefügt werden"))
         self._poll_events()
@@ -397,9 +402,16 @@ class PdfNotesApp:
     def has_results(self) -> bool:
         return bool(self.review.results)
 
+    @property
+    def working(self) -> bool:
+        """Hintergrundarbeit läuft (Analyse, Export, Seite drehen): keine neuen Noten, Liste unveränderbar."""
+        return self.busy or self.analyzing
+
     def show_step(self, n: int) -> None:
-        """Schritt 1..3 zeigen (2 und 3 erst nach einer Analyse); schließt offene Panels."""
+        """Schritt 1..3 zeigen (2 ab dem ersten fertigen Stück, 3 erst nach der Analyse); schließt offene Panels."""
         if n in (2, 3) and not self.has_results():
+            return
+        if n == 3 and self.analyzing:
             return
         self.close_panel()
         for number, frame in self.step_frames.items():
@@ -415,14 +427,20 @@ class PdfNotesApp:
         self.update_steps()
 
     def update_steps(self) -> None:
-        """Schrittanzeige neu: ✓ an Schritt 1 nach der Analyse, Badge an Schritt 2, Sperren."""
+        """Schrittanzeige neu: ✓ an Schritt 1 nach der Analyse, Badge an Schritt 2, Sperren.
+
+        Während der Analyse ist Schritt 2 ab dem ersten Stück offen (das Badge zählt mit), Schritt 3 gesperrt."""
         has = self.has_results()
         badges: Dict[int, Tuple[str, str]] = {}
         if has:
             count = self.review.review_count()
-            badges[2] = (f"⚠ {count}", "warn") if count else ("✓", "ok")
-        self.step_bar.update_state(self.current_step, {1: has, 2: False, 3: False},
-                                   {1: False, 2: not has, 3: not has}, badges)
+            if count:
+                badges[2] = (f"⚠ {count}", "warn")
+            elif not self.analyzing:
+                badges[2] = ("✓", "ok")
+        tips = {2: "Erst nach dem ersten fertigen Stück"} if self.analyzing else {}
+        self.step_bar.update_state(self.current_step, {1: has and not self.analyzing, 2: False, 3: False},
+                                   {1: False, 2: not has, 3: not has or self.analyzing}, badges, tips)
 
     # --- Panels (Drawer) -------------------------------------------------------------
 
@@ -682,7 +700,7 @@ class PdfNotesApp:
     def _refresh_go(self) -> None:
         count = sum(1 for key in self.files.get_children() if self.checked.get(key))
         text = "Stücke analysieren" if count == 0 else f"{count} {'Stück' if count == 1 else 'Stücke'} analysieren"
-        self.set_step_action(1, text, self.analyze, filled=True, enabled=not (count == 0 or self.busy))
+        self.set_step_action(1, text, self.analyze, filled=True, enabled=not (count == 0 or self.working))
 
     def add_input_paths(self, paths: List[Path], origin: str = "dialog") -> int:
         """Einziger Weg, Noten hinzuzufügen (Datei-Dialog, Ordner-Dialog, Drag & Drop).
@@ -691,7 +709,7 @@ class PdfNotesApp:
         ein Stück). Wechselt zu Schritt 1, markiert neue Zeilen kurz und meldet das Ergebnis im Status.
         Gibt die Zahl der neu hinzugefügten Stücke zurück.
         """
-        if self.busy:
+        if self.working:
             return 0
         sources: List[Source] = []
         files: List[Path] = []
@@ -776,7 +794,7 @@ class PdfNotesApp:
         self.add_input_paths([Path(selected)], origin="dialog")
 
     def clear_files(self) -> None:
-        if self.busy:
+        if self.working:
             return
         self.files.delete(*self.files.get_children())
         self.checked.clear()
@@ -792,7 +810,7 @@ class PdfNotesApp:
             self._set_checked(key, value)
 
     def _set_checked(self, key: str, value: bool) -> None:
-        if self.busy:
+        if self.working:
             return
         self.checked[key] = value
         self.files.set(key, "check", CHECKED if value else UNCHECKED)
@@ -862,16 +880,27 @@ class PdfNotesApp:
         self.root.after(100, self._poll_events)
 
     def set_busy(self, busy: bool) -> None:
+        """Exklusive Arbeit (Export, Seite drehen) an- oder ausschalten; die Analyse hat ein eigenes Flag."""
         self.busy = busy
-        state = "disabled" if busy else "normal"
-        export_button = getattr(self.exporter, "export_button", None)
-        if export_button is not None:
-            export_button.config(state=state)
-        for step in (2, 3):  # „Zurück“ während der Arbeit sperren
-            self._bar_back[step].configure(state=state)
-        self._refresh_go()
+        self._apply_work_state()
         if not busy:
             self.review.show_preview()
+
+    def set_analyzing(self, analyzing: bool) -> None:
+        """Analyse läuft: Prüfen bleibt möglich, Export und neue Analyse sind gesperrt."""
+        self.analyzing = analyzing
+        self._apply_work_state()
+        self.review._update_summary()
+        self.review._update_rotate_buttons()
+        self.update_steps()
+
+    def _apply_work_state(self) -> None:
+        export_button = getattr(self.exporter, "export_button", None)
+        if export_button is not None:
+            export_button.config(state="disabled" if self.working else "normal")
+        for step in (2, 3):  # „Zurück“ sperrt nur bei exklusiver Arbeit; in der Analyse darf man zu Schritt 1
+            self._bar_back[step].configure(state="disabled" if self.busy else "normal")
+        self._refresh_go()
 
     # --- Analyse ----------------------------------------------------------------
 
@@ -889,7 +918,9 @@ class PdfNotesApp:
         full_pages = self.full_pages.get()
         split_spreads = self.split_spreads.get()
         self.save_settings()
-        self.set_busy(True)
+        self.review.reset()  # alte Ergebnisse weg; neue Stücke kommen einzeln über _piece_done
+        self.result_index = {}
+        self.set_analyzing(True)
         self.set_progress(0.0)
         for key in selected:
             self._set_file_status(key, "…", "wartet")
@@ -903,46 +934,66 @@ class PdfNotesApp:
             self.post(lambda: self._set_file_status(key, "…", f"{step} {done}/{total}"))
             self.post(lambda: self.set_progress(fraction))
 
+        def fresh_memory(previous: CorrectionMemory) -> CorrectionMemory:
+            """Aktueller Stand des Korrektur-Gedächtnisses: Der Snapshot entsteht im Tk-Thread (dort wird
+            geschrieben), der Analyse-Thread wartet kurz darauf. So wirken Korrekturen an schon fertigen
+            Stücken auf die folgenden."""
+            box: "queue.Queue[CorrectionMemory]" = queue.Queue(maxsize=1)
+            self.post(lambda: box.put(self.memory.snapshot()))
+            try:
+                return box.get(timeout=10)
+            except queue.Empty:  # pragma: no cover - Oberfläche hängt oder ist schon geschlossen
+                return previous
+
         def work() -> None:
-            results: List[DocumentResult] = []
-            index: Dict[str, int] = {}
-            for number, key in enumerate(selected, start=1):
-                source = self.sources[key]
-                self.post(lambda n=number, s=source: self.status_text.set(f"Stück {n}/{total_pieces}: {s.name}"))
-                try:
-                    result = analyze_source(source, use_ocr=use_ocr, cache=cache, full_pages=full_pages,
-                                            split_spreads=split_spreads,
-                                            progress=lambda done, total, step, k=key, n=number:
-                                            progress(n, k, done, total, step))
-                except Exception as exc:  # pragma: no cover - UI path
-                    status(key, "✕", f"Fehler: {exc}", error=True)
-                    continue
-                restored = memory.apply(result)
-                index[key] = len(results)
-                results.append(result)
-                analyses, parts = result.assemble()
-                review = sum(a.needs_review for a in analyses)
-                text = (f"{result.title}: {len(parts)} Stimmen"
-                        + (f", {review} prüfen" if review else "")
-                        + (f", {restored} Korrekturen übernommen" if restored else ""))
-                status(key, "⚠" if review else "✓", text)
-                self.post(lambda n=number: self.set_progress(n / total_pieces))
-            self.post(lambda: self._analysis_done(results, index))
+            nonlocal memory
+            try:
+                for number, key in enumerate(selected, start=1):
+                    source = self.sources[key]
+                    self.post(lambda n=number, s=source: self.status_text.set(f"Stück {n}/{total_pieces}: {s.name}"))
+                    try:
+                        if number > 1:
+                            memory = fresh_memory(memory)
+                        result = analyze_source(source, use_ocr=use_ocr, cache=cache, full_pages=full_pages,
+                                                split_spreads=split_spreads,
+                                                progress=lambda done, total, step, k=key, n=number:
+                                                progress(n, k, done, total, step))
+                        restored = memory.apply(result)
+                        analyses, parts = result.assemble()
+                    except Exception as exc:  # pragma: no cover - UI path
+                        status(key, "✕", f"Fehler: {exc}", error=True)
+                        continue
+                    review = sum(a.needs_review for a in analyses)
+                    text = (f"{result.title}: {len(parts)} Stimmen"
+                            + (f", {review} prüfen" if review else "")
+                            + (f", {restored} Korrekturen übernommen" if restored else ""))
+                    status(key, "⚠" if review else "✓", text)
+                    # Ab hier gehört das Ergebnis dem Tk-Thread; der Analyse-Thread fasst es nicht mehr an.
+                    self.post(lambda k=key, r=result: self._piece_done(k, r))
+                    self.post(lambda n=number: self.set_progress(n / total_pieces))
+            finally:
+                self.post(self._analysis_done)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _analysis_done(self, results: List[DocumentResult], index: Optional[Dict[str, int]] = None) -> None:
-        self.set_busy(False)
+    def _piece_done(self, key: str, result: DocumentResult) -> None:
+        """Tk-Thread: ein Stück ist fertig analysiert und erscheint sofort in „Prüfen“."""
+        self.result_index[key] = self.review.add_result(result)
+        self.update_steps()  # Schritt 2 ist ab dem ersten Stück offen, das Badge zählt mit
+
+    def _analysis_done(self) -> None:
+        self.set_analyzing(False)
         self.set_progress(None)
-        if not results:
+        count = len(self.review.results)
+        if not count:
             self.status_text.set("Keine Datei konnte analysiert werden.")
             return
-        self.status_text.set(f"Analyse fertig: {len(results)} {'Stück' if len(results) == 1 else 'Stücke'}")
-        self.result_index = dict(index or {})
-        self.review.load(results)
-        self.exporter.load()
-        self.update_steps()
-        self.show_step(2)
+        self.status_text.set(f"Analyse fertig: {count} {'Stück' if count == 1 else 'Stücke'}")
+        self.exporter.load()  # Export und Besetzungsprüfung erst jetzt, wenn alle Stücke da sind
+        self.review.show_preview()
+        self.review.refresh_empty_hint()  # „werden noch analysiert …“ durch den endgültigen Hinweis ersetzen
+        if self.current_step == 1:  # wer schon prüft, bleibt dort
+            self.show_step(2)
 
     # --- Einstellungen ----------------------------------------------------------
 
