@@ -261,3 +261,40 @@ class SmokeTest(AppTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AboutLicenseTests(AppTestCase):
+    def _texts(self, widget):
+        texts = []
+        for child in widget.winfo_children():
+            try:
+                texts.append(str(child.cget("text")))
+            except tk.TclError:
+                pass
+            texts += self._texts(child)
+        return texts
+
+    def test_about_shows_license_and_source(self):
+        from pdf_notes import lizenz
+
+        before = set(self.root.winfo_children())
+        self.app.show_about()
+        dialogs = [w for w in self.root.winfo_children() if w not in before and isinstance(w, tk.Toplevel)]
+        self.assertEqual(len(dialogs), 1)
+        try:
+            texts = "\n".join(self._texts(dialogs[0]))
+            self.assertIn(lizenz.quelltext(), texts)
+            self.assertIn("Affero", texts)
+            self.assertIn("Lizenz anzeigen …", texts)
+        finally:
+            dialogs[0].destroy()
+
+    def test_license_window_contains_full_text(self):
+        window = self.app.show_license()
+        try:
+            content = self.app.license_text.get("1.0", "end")
+            self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", content)
+            self.assertIn("PyMuPDF", content)
+            self.assertEqual(str(self.app.license_text.cget("state")), "disabled")
+        finally:
+            window.destroy()

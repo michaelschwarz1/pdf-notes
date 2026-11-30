@@ -43,6 +43,7 @@ a = Analysis(  # noqa: F821
         (os.path.join(VENDOR, "tesseract"), "tesseract"),
         (os.path.join(VENDOR, "tessdata"), "tessdata"),
         (os.path.join(ROOT, "pdf_notes", "assets"), os.path.join("pdf_notes", "assets")),  # Schriften, Logo
+        (os.path.join(ROOT, "LICENSE"), "."),  # AGPL-Text, angezeigt unter „Über“ → „Lizenz“
         *tkdnd_datas(),
     ],
     hiddenimports=["tkinterdnd2"],

@@ -11,7 +11,7 @@ import tkinter.ttk as ttk
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import design, dnd, instruments
+from . import design, dnd, instruments, lizenz
 from .cache import OcrCache
 from .core import DocumentResult, analyze_source, register_instrument
 from .memory import CorrectionMemory
@@ -514,6 +514,39 @@ class PdfNotesApp:
         self.band_count = len(names)
         self.area_buttons["band"].configure(text=f"Besetzung · {len(names)}" if names else "Besetzung")
 
+    def _open_url(self, url: str) -> None:
+        import webbrowser
+        try:
+            webbrowser.open(url)
+        except Exception:  # pragma: no cover - kein Browser: Adresse steht ja im Dialog
+            self.status_text.set(f"Quellcode: {url}")
+
+    def show_license(self, parent: Optional[tk.Misc] = None) -> tk.Toplevel:
+        """Fenster mit Lizenzhinweis, Fremdkomponenten und dem vollen AGPL-Text (zum Lesen, kopierbar)."""
+        window = tk.Toplevel(parent or self.root)
+        window.title("Lizenz – Capellio Extract")
+        window.transient(parent or self.root)
+        window.geometry("720x620")
+        c = design.colors()
+        window.configure(background=c["bg"])
+        frame = ttk.Frame(window, padding=16)
+        frame.pack(fill="both", expand=True)
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", side="bottom", pady=(12, 0))
+        ttk.Button(buttons, text="Schließen", command=window.destroy).pack(side="right")
+        text = tk.Text(frame, wrap="word", font=("Consolas", 9), relief="flat", borderwidth=0, padx=12, pady=10,
+                       background=c["surface"], foreground=c["ink"])
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.insert("1.0", "\n\n".join([lizenz.hinweistext(), "Quellcode: " + lizenz.quelltext(),
+                                          lizenz.fremdkomponenten_text(), "─" * 60, lizenz.lizenztext()]))
+        text.configure(state="disabled")  # lesbar und markierbar, aber nicht änderbar
+        window.bind("<Escape>", lambda _e: window.destroy())
+        self.license_text = text
+        return window
+
     def show_about(self) -> None:
         dialog = tk.Toplevel(self.root)
         dialog.title("Über Capellio Extract")
@@ -528,7 +561,17 @@ class PdfNotesApp:
         ttk.Label(box, text="Findet Stimmen in gescannten Noten, benennt sie und exportiert sie\n"
                             "als Einzelstimmen, Mappen und Musikerordner.", justify="left").pack(anchor="w")
         ttk.Label(box, text=self._ocr_info(), style="Small.TLabel").pack(anchor="w", pady=(12, 0))
-        ttk.Button(box, text="Schließen", command=dialog.destroy).pack(anchor="e", pady=(18, 0))
+        ttk.Frame(box, style="Line.TFrame", height=1).pack(fill="x", pady=(16, 12))
+        ttk.Label(box, text=lizenz.hinweistext(), style="Small.TLabel", justify="left").pack(anchor="w")
+        source = ttk.Frame(box)
+        source.pack(anchor="w", pady=(6, 0))
+        ttk.Label(source, text="Quellcode:", style="Small.TLabel").pack(side="left")
+        ttk.Button(source, text=lizenz.quelltext(), style="Link.TButton", cursor="hand2", takefocus=False,
+                   command=lambda: self._open_url(lizenz.quelltext())).pack(side="left", padx=(4, 0))
+        buttons = ttk.Frame(box)
+        buttons.pack(fill="x", pady=(18, 0))
+        ttk.Button(buttons, text="Lizenz anzeigen …", command=lambda: self.show_license(dialog)).pack(side="left")
+        ttk.Button(buttons, text="Schließen", command=dialog.destroy).pack(side="right")
         dialog.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_height()) // 3

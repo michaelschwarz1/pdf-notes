@@ -31,13 +31,12 @@ from typing import Any, Dict, List, Optional
 from .core import CONTINUATION, IGNORE, REVIEW_THRESHOLD, ROSTER, DocumentResult, analyze_pdf
 from .fitzlock import FITZ_LOCK
 from .instruments import PartLabel
+from .lizenz import LIZENZ, QUELLTEXT_STANDARD, quelltext
 from .ocr import configure_ocr
 
 log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
-LIZENZ = "AGPL-3.0-or-later"
-QUELLTEXT_STANDARD = "https://github.com/michaelschwarz1/pdf-notes"
 MAX_BYTES = 100 * 1024 * 1024
 # OCR belegt viele Kerne; mehrere Analysen gleichzeitig machen jede nur langsamer.
 _ANALYSE_SPERRE = threading.Semaphore(int(os.environ.get("PDF_NOTES_PARALLEL", "1")))
@@ -106,7 +105,7 @@ def ergebnis_als_dict(result: DocumentResult, seiten: List[Dict[str, float]]) ->
 
 def quelle() -> Dict[str, str]:
     """Lizenz und Adresse des Quellcodes (AGPL § 13: Nutzer im Netzwerk erfahren, wo er liegt)."""
-    return {"lizenz": LIZENZ, "quelltext": os.environ.get("PDF_NOTES_QUELLTEXT") or QUELLTEXT_STANDARD}
+    return {"lizenz": LIZENZ, "quelltext": quelltext()}
 
 
 def analysieren(pfad: str | Path, ganze_seiten: bool = False) -> Dict[str, Any]:
