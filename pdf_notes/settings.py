@@ -1,0 +1,65 @@
+"""Einstellungen und Ablageorte der App (bleiben über Neustarts erhalten)."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import Optional
+
+APP_NAME = "PDF-Notes"
+
+
+def config_dir() -> Path:
+    """Einstellungen: %APPDATA%\\PDF-Notes (Windows), sonst ~/.config/pdf-notes."""
+    base = os.environ.get("APPDATA")
+    return Path(base) / APP_NAME if base else Path.home() / ".config" / "pdf-notes"
+
+
+def cache_dir() -> Path:
+    """Zwischenspeicher: %LOCALAPPDATA%\\PDF-Notes\\cache (Windows), sonst ~/.cache/pdf-notes."""
+    base = os.environ.get("LOCALAPPDATA")
+    return (Path(base) / APP_NAME if base else Path.home() / ".cache" / "pdf-notes") / "cache"
+
+
+@dataclass
+class Settings:
+    output_dir: str = ""
+    export_format: str = "pdf"
+    group_by_title: bool = True
+    group_by_instrument: bool = False
+    skip_copies: bool = False
+    recursive: bool = False
+    ocr_if_empty: bool = True
+    use_cache: bool = True
+    custom_instruments: str = ""
+    last_input_dir: str = ""
+
+
+def settings_path() -> Path:
+    return config_dir() / "settings.json"
+
+
+def load_settings(path: Optional[Path] = None) -> Settings:
+    path = path or settings_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return Settings()
+    if not isinstance(data, dict):
+        return Settings()
+    known = {f.name for f in fields(Settings)}
+    defaults = Settings()
+    values = {}
+    for name, value in data.items():
+        # Unbekannte oder falsch typisierte Einträge (ältere Versionen, Handbearbeitung) ignorieren.
+        if name in known and isinstance(value, type(getattr(defaults, name))):
+            values[name] = value
+    return Settings(**values)
+
+
+def save_settings(settings: Settings, path: Optional[Path] = None) -> None:
+    path = path or settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(settings), indent=2, ensure_ascii=False), encoding="utf-8")

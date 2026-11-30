@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from difflib import SequenceMatcher
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -41,14 +42,14 @@ CATALOG: Dict[str, Sequence[str]] = {
     "Kontrabass": ["Kontrabass", "String Bass", "Double Bass"],
     "E-Bass": ["E-Bass", "Electric Bass"],
     "Schlagzeug": ["Schlagzeug", "Drums", "Percussion", "Drum Set"],
-    "Kleine Trommel": ["Kleine Trommel", "Snare Drum"],
+    "Kleine Trommel": ["Kleine Trommel", "Snare Drum", "Side Drum"],
     "Große Trommel": ["Große Trommel", "Bass Drum"],
     "Pauken": ["Pauken", "Pauke", "Timpani"],
     "Becken": ["Becken", "Cymbals"],
     "Glockenspiel": ["Glockenspiel", "Bells"],
     "Lyra": ["Lyra"],
     "Xylophon": ["Xylophon"],
-    "Mallets": ["Mallets"],
+    "Mallets": ["Mallets", "Mallet Percussion"],
     "Singstimme": ["Singstimme", "Gesang", "Vocal"],
     "Partitur": ["Partitur", "Full Score", "Score"],
     "Direktion": ["Direktion", "Conductor"],
@@ -80,6 +81,19 @@ def fold(value: str) -> str:
 ALIASES: List[Tuple[str, str]] = [(fold(alias), canon) for canon, aliases in CATALOG.items() for alias in aliases]
 
 
+def add_alias(name: str, canonical: Optional[str] = None) -> None:
+    """Ergänzt eine Schreibweise; leert den Ergebnisspeicher der Suche."""
+    alias = fold(name)
+    if alias and alias not in {a for a, _ in ALIASES}:
+        ALIASES.append((alias, canonical or name.strip()))
+        find_instrument.cache_clear()
+
+
+def instrument_names() -> List[str]:
+    """Alle kanonischen Instrumentnamen (für Auswahllisten)."""
+    return sorted({canon for _, canon in ALIASES}, key=str.lower)
+
+
 @dataclass(frozen=True)
 class PartLabel:
     instrument: str
@@ -104,8 +118,8 @@ class PartLabel:
     def key(self) -> Tuple[str, str, str]:
         return (self.instrument, self.tuning, self.voice)
 
-    def continues(self, previous: "PartLabel") -> bool:
-        """Passt diese Folgeseite ("... - 2") zur vorherigen Stimme?
+    def matches(self, previous: "PartLabel") -> bool:
+        """Bezeichnet diese Angabe dieselbe Stimme wie ``previous``?
 
         Folgeseiten lassen Stimmung und Ordinalzahl oft weg, daher zählen nur Angaben,
         die auf beiden Seiten vorhanden sind.
@@ -114,13 +128,16 @@ class PartLabel:
             return not a or not b or a == b
 
         return (
-            self.page > 1
-            and self.instrument == previous.instrument
+            self.instrument == previous.instrument
             and self.clef == previous.clef
             and self.solo == previous.solo
             and same(self.tuning, previous.tuning)
             and same(self.voice, previous.voice)
         )
+
+    def continues(self, previous: "PartLabel") -> bool:
+        """Folgeseite mit Seitenangabe ("3rd Clarinet - 2") zur vorherigen Stimme?"""
+        return self.page > 1 and self.matches(previous)
 
 
 def _similarity(candidate: str, alias: str) -> float:
@@ -129,11 +146,15 @@ def _similarity(candidate: str, alias: str) -> float:
     # Kurze Namen (Horn, Tuba, Bass) nur exakt: sonst trifft fast jedes OCR-Fragment.
     if len(alias) <= 4:
         return 0.0
-    ratio = SequenceMatcher(None, candidate, alias).ratio()
     threshold = 0.9 if len(alias) <= 6 else 0.8
+    # Obergrenze allein aus den Längen: spart den teuren Vergleich für die allermeisten Paare.
+    if 2 * min(len(candidate), len(alias)) / (len(candidate) + len(alias)) < threshold:
+        return 0.0
+    ratio = SequenceMatcher(None, candidate, alias).ratio()
     return ratio if ratio >= threshold else 0.0
 
 
+@lru_cache(maxsize=8192)  # gleiche Textfragmente wiederholen sich auf vielen Seiten
 def find_instrument(text: str) -> Optional[Tuple[str, float, int, int]]:
     """Sucht das am besten passende Instrument in einem Text.
 
@@ -161,9 +182,18 @@ def find_instrument(text: str) -> Optional[Tuple[str, float, int, int]]:
 
 # Notenschlüssel-Angaben unterscheiden eigene Stimmen (Bariton im Violinschlüssel).
 _CLEFS = [
-    (re.compile(r"treble\s*clef|\bT\.\s*C\.?|violinschl\w*", re.I), "Violinschlüssel"),
-    (re.compile(r"bass\s*clef|\bB\.\s*C\.|bassschl\w*", re.I), "Bassschlüssel"),
+    (re.compile(r"treble\s*clef|\bT\.\s*C(?![A-Za-z])\.?|violinschl\w*", re.I), "Violinschlüssel"),
+    (re.compile(r"bass\s*clef|\bB\.\s*C(?![A-Za-z])\.?|bassschl\w*", re.I), "Bassschlüssel"),
 ]
+# Gedruckte Schlüssel-Symbole hinter dem Namen ("1st BARITONE 𝄢") liest die OCR als Zeichen:
+# 𝄞 als "6", "&" oder "§", 𝄢 als "9:", "?:" oder nur "9". Nur am Ende der Bezeichnung ausgewertet.
+_TREBLE_GLYPH = re.compile(r"^\s*(?:6|&|§)\s*[|\]]*\s*$")
+_BASS_GLYPH = re.compile(r"^\s*(?:9\s*:?|\?:)\s*[|\]]*\s*$")
+# Eine einzelne "9" (ohne Doppelpunkt) ist nur bei Instrumenten mit Bassschlüssel-Ausgabe ein 𝄢;
+# sonst ist sie meist eine falsch gelesene "3".
+_BASS_CLEF_INSTRUMENTS = {
+    "Bariton", "Euphonium", "Posaune", "Bassposaune", "Tuba", "Bass", "Kontrabass", "Fagott", "Tenorhorn",
+}
 
 
 _ROMAN = {"I": "1", "II": "2", "III": "3", "IV": "4", "V": "5", "VI": "6", "VII": "7", "VIII": "8"}
@@ -174,7 +204,7 @@ _ROMAN_RE = re.compile(r"(?<![A-Za-z])(VIII|VII|VI|IV|V|III|II|I)(?![A-Za-z])")
 def _normalize(text: str) -> str:
     text = re.sub(r"\([^)]*\)?", " ", text)  # "(Bassflügelhorn /B)" ist nur ein Zusatz
     text = re.sub(r"\b[Il](st)\b", r"1\1", text)  # OCR liest "1st" oft als "Ist"
-    text = re.sub(r"\b([A-G])[>♭]", r"\1b", text)  # "E♭" bzw. OCR "E>" -> "Eb"
+    text = re.sub(r"\b([A-G])[>♭»’](?![A-Za-z0-9])", r"\1b", text)  # "E♭" bzw. OCR "E>", "B»", "B’" -> "Eb"/"Bb"
     return _ROMAN_RE.sub(lambda m: _ROMAN[m.group(1)], text)  # römische Stimmnummern -> Ziffern
 
 
@@ -217,8 +247,15 @@ def parse_part_label(text: str) -> Optional[PartLabel]:
             tuning = TUNINGS[suffix.group(2)]
             after = " " + (suffix.group(1) or "") + after[suffix.end() :]
 
+    if not clef:
+        if _TREBLE_GLYPH.match(after):
+            clef, after = "Violinschlüssel", ""
+        elif _BASS_GLYPH.match(after) and (":" in after or instrument in _BASS_CLEF_INSTRUMENTS):
+            clef, after = "Bassschlüssel", ""
+
     voices: List[str] = []
-    for digit in re.findall(r"(?<!\d)([1-9])(?!\d)", before + " " + after[:12]):
+    # Stimmen 1-8; eine "9" ist in Blasorchester-Stimmen praktisch immer ein OCR-Fehler.
+    for digit in re.findall(r"(?<!\d)([1-8])(?!\d)", before + " " + after[:12]):
         if digit not in voices:
             voices.append(digit)
 

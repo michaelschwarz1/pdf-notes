@@ -18,6 +18,19 @@ def selftest(pdf: str, export_dir: str, log_path: str) -> int:
             analyses = extract_from_pdf(pdf, page_limit=4, export_dir=export_dir, group_by_title=True)
             for analysis in analyses:
                 log.write(f"{analysis.page_number}: {analysis.output_name} ({analysis.source})\n")
+
+            # Oberfläche: alle Module laden und ein Vorschaubild erzeugen (unsichtbares Fenster).
+            import tkinter as tk
+
+            from PIL import Image, ImageTk
+
+            import pdf_notes.gui  # noqa: F401
+
+            root = tk.Tk()
+            root.withdraw()
+            ImageTk.PhotoImage(Image.new("RGB", (4, 4)), master=root)
+            root.destroy()
+            log.write("gui: ok\n")
             log.write("OK\n")
             return 0
         except Exception:

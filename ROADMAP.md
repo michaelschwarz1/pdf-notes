@@ -5,7 +5,9 @@ Stand: 30.11.2026. Aufwand grob geschätzt: **S** = bis 1 Tag, **M** = 2–4 Tag
 Die Phasen bauen aufeinander auf. Phase 1 ist die Grundlage für fast alles Weitere: Solange die App
 direkt nach der Analyse exportiert, gibt es keinen Ort, an dem man prüfen, korrigieren oder auswählen kann.
 
-## Phase 1 – Prüfen und korrigieren vor dem Export
+## Phase 1 – Prüfen und korrigieren vor dem Export ✅
+
+Umgesetzt am 30.11.2026 (siehe README, Reiter „Prüfen & Exportieren").
 
 Ziel: Keine Seite landet mehr ungeprüft als „Unbekannt" im Export.
 

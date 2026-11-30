@@ -20,12 +20,29 @@ eine Warnung an, und Umlaute („Flöte", „Flügelhorn") werden deutlich schle
 python -m pdf_notes
 ```
 
-- **Dateien oder ganze Ordner hinzufügen** (optional mit Unterordnern). Die Liste lässt sich per Klick
-  an- und abwählen („Alle"/„Keine", Leertaste für markierte Zeilen). Verarbeitet werden nur die
+Die App arbeitet in zwei Schritten, je ein Reiter:
+
+**1. Dateien & Analyse**
+- Dateien oder ganze Ordner hinzufügen (optional mit Unterordnern). Die Liste lässt sich per Klick
+  an- und abwählen („Alle"/„Keine", Leertaste für markierte Zeilen). Analysiert werden nur die
   angehakten Dateien. Ein Fehler in einer Datei bricht den Stapel nicht ab.
-- **Ordner pro Stück:** legt den Export unter `Export-Ordner/<Stücktitel>/` ab. Der Titel stammt aus der
-  Erkennung, nicht aus dem Dateinamen. Kombinierbar mit **Ordner pro Instrument**:
+- Bereits gelesene Dateien kommen aus dem Zwischenspeicher und sind in rund einer Sekunde fertig
+  (`%LOCALAPPDATA%\PDF-Notes\cache`; erkannt am Dateiinhalt, Umbenennen schadet nicht).
+
+**2. Prüfen & Exportieren**
+- Alle Seiten mit ihrer Zuordnung. Unsichere Seiten sind gelb mit ⚠ markiert; nach der Analyse ist die
+  erste davon ausgewählt. „Nur zu prüfende Seiten" blendet den Rest aus.
+- Vorschau der ausgewählten Seite (Kopfbereich oder ganze Seite) und der erkannte Text.
+- Jede Seite lässt sich ändern: **neue Stimme** (Instrument, Stimmung, Stimme, Schlüssel, Solo),
+  **Folgeseite** der vorherigen Stimme, **Besetzungsliste** oder **ignorieren**. Enter übernimmt und
+  springt zur nächsten ⚠-Seite. „Automatik wiederherstellen" macht eine Änderung rückgängig.
+  Auch der Titel des Stücks ist änderbar.
+- **Export:** Ordner pro Stück (`Export-Ordner/<Stücktitel>/`, Titel aus der Erkennung) und/oder pro
+  Instrument, Kopien derselben Stimme optional nur einmal:
   `Export-Ordner/Mein Heimatland/Klarinette/Mein Heimatland - Klarinette in B - 2. Stimme.pdf`
+
+Einstellungen (Ordner, Optionen, eigene Instrumente) bleiben über Neustarts erhalten
+(`%APPDATA%\PDF-Notes\settings.json`).
 
 ## Windows-Programm (.exe) bauen
 

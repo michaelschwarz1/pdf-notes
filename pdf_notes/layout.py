@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import List, Optional
 
 from .instruments import TUNINGS, PartLabel, parse_part_label
@@ -134,6 +134,23 @@ def _find_neighbor_tuning(label_phrase: Phrase, phrases: List[Phrase]) -> str:
     return ""
 
 
+_CREDIT_LABEL = re.compile(r"(musik|music|komponist|text|worte|words|arr\.?|arrangement|bearb\.?|satz)\s*:?\s*$",
+                           re.I)
+
+
+def _below_credit_label(phrase: Phrase, phrases: List[Phrase]) -> bool:
+    """Steht direkt über (oder links neben) der Phrase eine Angabe wie "Musik:"? Dann ist sie ein Name."""
+    h = phrase.height
+    for other in phrases:
+        if other is phrase or not _CREDIT_LABEL.search(other.text):
+            continue
+        above = 0 <= phrase.y0 - other.y1 < 1.5 * h and other.x0 < phrase.x1 and phrase.x0 < other.x1
+        left = abs(other.y0 - phrase.y0) < h and 0 <= phrase.x0 - other.x1 < 3 * h
+        if above or left:
+            return True
+    return False
+
+
 def analyze_words(words: List[OcrWord]) -> HeaderInfo:
     phrases = group_phrases(words)
     info = HeaderInfo(phrases=phrases)
@@ -141,23 +158,25 @@ def analyze_words(words: List[OcrWord]) -> HeaderInfo:
     if info.is_roster:
         return info
 
-    best: Optional[tuple] = None
+    found = []
     for phrase in phrases:
         if phrase.text.lstrip().startswith("("):
             continue
         label = parse_part_label(phrase.text)
-        if label is None or label.score < 0.75:
-            continue
-        # Bei Gleichstand gewinnt die höher stehende Phrase.
-        rank = (label.score, -phrase.y0)
-        if best is None or rank > best[0]:
-            best = (rank, label, phrase)
-    if best is not None:
-        _, label, phrase = best
+        if label is not None and label.score >= 0.75:
+            found.append((label, phrase))
+    if found:
+        # Unter ähnlich sicheren Treffern gewinnt der obere: Die Stimmbezeichnung steht ganz oben,
+        # Stichnoten-Hinweise wie "Play Tuba" stehen tiefer zwischen den Notenzeilen.
+        best_score = max(label.score for label, _ in found)
+        label, phrase = min(
+            ((l, p) for l, p in found if l.score >= best_score - 0.15),
+            key=lambda item: (item[1].y0, -item[0].score),
+        )
         if not label.tuning:
             tuning = _find_neighbor_tuning(phrase, phrases)
             if tuning:
-                label = PartLabel(label.instrument, label.voice, tuning, label.score, label.text)
+                label = replace(label, tuning=tuning)
         info.label, info.label_phrase = label, phrase
 
     candidates = []
@@ -169,6 +188,9 @@ def analyze_words(words: List[OcrWord]) -> HeaderInfo:
         composer = re.match(r"[vy]on:?\s+(.+)", text, flags=re.I)  # OCR liest "von" gern als "yon"
         if composer:
             info.composer = info.composer or composer.group(1).strip()
+            continue
+        if _below_credit_label(phrase, phrases):  # "Musik:" darüber -> Name, kein Titel
+            info.composer = info.composer or text
             continue
         if text.startswith("(") or lowered.startswith(("musik", "text", "arr", "bearb", "satz")):
             continue
