@@ -129,6 +129,25 @@ Jede Seite bekommt einen Sicherheitswert. Seiten unter 85 % sind in der Ausgabe 
 
 Eigene Instrumente lassen sich in der Oberfläche ergänzen oder dauerhaft in `CATALOG` eintragen.
 
+## Als Dienst ohne Oberfläche (z. B. für Capellio)
+
+```bash
+python -m pdf_notes.dienst stueck.pdf      # Analyse als JSON auf der Standardausgabe
+python -m pdf_notes.dienst --port 8000     # HTTP: POST /analyse (Body = PDF), GET /gesundheit
+docker build -t pdf-notes-dienst . && docker run -p 8000:8000 pdf-notes-dienst
+```
+
+Ergebnis: Titel, Komponist und je Einheit (ganze Seite oder Bereich, z. B. „oben links“) die Art
+(`stimme`, `folgeseite`, `besetzungsliste`, `ignoriert`, `unbekannt`), die erkannte Stimme (Text,
+Instrument, Nummern, Stimmung, Schlüssel, Solo), Sicherheit, Prüfhinweis, Exemplar-Nummer bei Kopien,
+Drehung (Grad, wird auf `/Rotate` addiert) und der Bereich in Anteilen der Seite (Ursprung oben links).
+Exportiert wird nichts. `?ganzeSeiten=1` entspricht der Option „Ganze Seiten lesen“.
+
+Das Docker-Image enthält Tesseract mit dem deutschen Modell aus `tessdata_best` wie die Windows-App
+(mit dem kleinen Modell des Debian-Pakets wurden 4 von 64 Seiten schlechter gelesen) und setzt
+`OMP_THREAD_LIMIT=1` (sonst bremsen sich die parallelen Tesseract-Prozesse aus: 6 Minuten statt
+9 Sekunden). Der Dienst hat keine Anmeldung und ist nur für interne Netze gedacht.
+
 ## Tests
 
 ```bash
