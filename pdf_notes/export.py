@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import io
+import os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional, Sequence
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageFilter, ImageMath, ImageOps
 
@@ -16,6 +19,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .core import DocumentResult, PageScan, Part
 
 TABLET_DPI = 200  # für Schwarzweiß auf Tablets scharf genug, ein Drittel weniger Pixel als 300 dpi
+EXPORT_WORKERS = max(1, min(8, (os.cpu_count() or 2) - 1))  # Threads für die Tablet-Aufbereitung
 
 
 @dataclass
@@ -89,7 +93,55 @@ def optimize_for_tablet(image: Image.Image) -> Image.Image:
         pad = round(0.015 * max(image.size))
         image = image.crop((max(0, box[0] - pad), max(0, box[1] - pad),
                             min(image.width, box[2] + pad), min(image.height, box[3] + pad)))
-    return image.point(lambda v: 255 if v > 160 else 0).convert("1")
+    # Ohne Dithering: Das Bild ist nach der Schwelle schon rein schwarz/weiß, Dithering kostet nur Zeit.
+    return image.point(lambda v: 255 if v > 160 else 0).convert("1", dither=Image.Dither.NONE)
+
+
+def _tablet_png(image: Image.Image) -> Tuple[bytes, int, int]:
+    image = optimize_for_tablet(image)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True)  # 1 Bit: verlustfrei und winzig
+    return buffer.getvalue(), image.width, image.height
+
+
+class TabletPages:
+    """Für Tablets aufbereitete Einheiten (PNG), parallel erzeugt und je Einheit nur einmal.
+
+    Gerendert wird nacheinander im aufrufenden Thread (PyMuPDF ist nicht threadsicher), die
+    Bildbearbeitung läuft in Threads – Pillow gibt dabei die GIL frei. Mappen und Musikerordner
+    enthalten dieselbe Stimme oft mehrfach; sie wird so nur einmal aufbereitet.
+    """
+
+    def __init__(self) -> None:
+        # id(Einheit) -> (Einheit, PNG, Breite, Höhe); die Einheit wird festgehalten, damit die id eindeutig bleibt
+        self._done: Dict[int, Tuple["PageScan", Tuple[bytes, int, int]]] = {}
+
+    def prepare(self, document, units: Sequence["PageScan"]) -> None:
+        todo, seen = [], set()
+        for unit in units:
+            if id(unit) not in self._done and id(unit) not in seen:
+                seen.add(id(unit))
+                todo.append(unit)
+        if not todo:
+            return
+        if len(todo) == 1:
+            self._done[id(todo[0])] = (todo[0], _tablet_png(render_unit(document, todo[0], TABLET_DPI)))
+            return
+        in_flight: deque = deque()
+        limit = EXPORT_WORKERS * 2  # begrenzt die Zahl gerenderter Graustufenbilder im Speicher
+        with ThreadPoolExecutor(max_workers=EXPORT_WORKERS) as pool:
+            for unit in todo:
+                in_flight.append((unit, pool.submit(_tablet_png, render_unit(document, unit, TABLET_DPI))))
+                if len(in_flight) >= limit:
+                    done, future = in_flight.popleft()
+                    self._done[id(done)] = (done, future.result())
+            while in_flight:
+                done, future = in_flight.popleft()
+                self._done[id(done)] = (done, future.result())
+
+    def get(self, document, unit: "PageScan") -> Tuple[bytes, int, int]:
+        self.prepare(document, [unit])
+        return self._done[id(unit)][1]
 
 
 # --- Schreiben ----------------------------------------------------------------
@@ -100,19 +152,21 @@ def _unrotated_clip(page, clip):
     return (clip * page.derotation_matrix).normalize() if page.rotation else clip
 
 
-def append_units(new_document, document, units: Sequence["PageScan"], optimize: bool = False) -> None:
+def append_units(new_document, document, units: Sequence["PageScan"], optimize: bool = False,
+                 tablet: Optional[TabletPages] = None) -> None:
     """Hängt Einheiten an ``new_document`` an: ganze Seiten unverändert, Seitenbereiche zugeschnitten,
-    mit ``optimize`` als aufbereitetes Schwarzweißbild."""
+    mit ``optimize`` als aufbereitetes Schwarzweißbild (aus ``tablet``, falls schon vorbereitet)."""
     import fitz  # type: ignore
 
+    if optimize:
+        tablet = tablet or TabletPages()
+        tablet.prepare(document, units)
     for unit in units:
         if optimize:
-            image = optimize_for_tablet(render_unit(document, unit, TABLET_DPI))
-            buffer = io.BytesIO()
-            image.save(buffer, format="PNG", optimize=True)  # 1 Bit: verlustfrei und winzig
+            png, width, height = tablet.get(document, unit)
             scale = 72 / TABLET_DPI
-            page = new_document.new_page(width=image.width * scale, height=image.height * scale)
-            page.insert_image(page.rect, stream=buffer.getvalue())
+            page = new_document.new_page(width=width * scale, height=height * scale)
+            page.insert_image(page.rect, stream=png)
         elif unit.clip is None:
             new_document.insert_pdf(document, from_page=unit.page_index, to_page=unit.page_index)
             if unit.rotation:
@@ -129,20 +183,24 @@ def append_units(new_document, document, units: Sequence["PageScan"], optimize: 
 
 
 def export_units_as_pdf(document, units: Sequence["PageScan"], output_path: str | Path,
-                        metadata: Optional[dict] = None, optimize: bool = False) -> None:
+                        metadata: Optional[dict] = None, optimize: bool = False,
+                        tablet: Optional[TabletPages] = None) -> None:
     import fitz  # type: ignore
 
     new_document = fitz.open()
-    append_units(new_document, document, units, optimize)
+    append_units(new_document, document, units, optimize, tablet)
     if metadata:
         new_document.set_metadata({**new_document.metadata, **metadata})
     new_document.save(output_path, garbage=3, deflate=True)
     new_document.close()
 
 
-def export_unit_as_png(document, unit: "PageScan", output_path: str | Path, optimize: bool = False) -> None:
-    image = render_unit(document, unit, TABLET_DPI if optimize else 144)
-    (optimize_for_tablet(image) if optimize else image).save(output_path)
+def export_unit_as_png(document, unit: "PageScan", output_path: str | Path, optimize: bool = False,
+                       tablet: Optional[TabletPages] = None) -> None:
+    if optimize:
+        Path(output_path).write_bytes((tablet or TabletPages()).get(document, unit)[0])
+    else:
+        render_unit(document, unit, 144).save(output_path)
 
 
 def export_root(export_dir: str | Path, title: str, group_by_title: bool) -> Path:
@@ -207,7 +265,10 @@ def export_document(
     png = str(export_format).lower() == "png"
     exported: List[ExportedPart] = []
     document = open_document(result.source)
+    tablet = TabletPages() if optimize else None
     try:
+        if tablet:  # alle Seiten des Stücks auf einmal: verteilt sich besser auf die Kerne als je Stimme
+            tablet.prepare(document, [result.scans[i] for part in parts for i in part.pages])
         for part in parts:
             folder = root
             if group_by_instrument and part.folder:
@@ -220,12 +281,12 @@ def export_document(
                 for k, unit in enumerate(units, start=1):
                     suffix = f" - Seite {k}" if len(units) > 1 else ""
                     path = unique_path(folder / f"{name}{suffix}.png", used)
-                    export_unit_as_png(document, unit, path, optimize)
+                    export_unit_as_png(document, unit, path, optimize, tablet)
                     paths.append(path)
             else:
                 path = unique_path(folder / f"{name}.pdf", used)
                 meta = part_metadata(result.title, result.composer, part, naming) if metadata else None
-                export_units_as_pdf(document, units, path, meta, optimize)
+                export_units_as_pdf(document, units, path, meta, optimize, tablet)
                 paths.append(path)
             exported.append(ExportedPart(result.title, part, paths))
     finally:

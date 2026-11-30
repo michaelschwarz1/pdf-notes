@@ -20,7 +20,9 @@ from .export import export_document, export_root, unique_path  # noqa: F401 (Tei
 
 HEADER_FRACTION = 0.22  # oberer Seitenanteil, in dem Titel und Stimme fast immer stehen
 REVIEW_THRESHOLD = 0.85  # darunter wird eine Seite in der Ausgabe zur Prüfung markiert
-OCR_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
+# Tesseract-Prozesse gleichzeitig. Die Seiten-OCR nutzt kaum mehr als einen Kern, daher fast alle Kerne
+# belegen (zwei bleiben für Rendern und Oberfläche frei); über 12 bringt kaum noch etwas.
+OCR_WORKERS = max(1, min(12, (os.cpu_count() or 2) - 2))
 OCR_DPI = 300
 REGION_HEADER_FRACTION = 0.35  # Kopfbereich eines Seitenbereichs (halbe/viertel Seiten sind niedriger)
 

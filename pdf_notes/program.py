@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
 
-from .export import append_units, unique_path
+from .export import TabletPages, append_units, unique_path
 from .instruments import CATALOG, PartLabel
 from .naming import Naming, instrument_text, part_filename, sanitize, voice_text
 from .reports import compatible, same_instrument
@@ -133,16 +133,29 @@ def program_specs(results: Sequence["DocumentResult"]) -> List[PartSpec]:
 
 
 class _Documents:
-    """Öffnet jedes Stück nur einmal, auch wenn es in vielen Mappen vorkommt."""
+    """Öffnet jedes Stück nur einmal, auch wenn es in vielen Mappen vorkommt; für Tablets aufbereitete
+    Seiten werden ebenfalls nur einmal erzeugt."""
 
     def __init__(self) -> None:
         self._open: Dict[int, object] = {}
+        self.tablet = TabletPages()
 
     def get(self, result: "DocumentResult"):
         key = id(result)
         if key not in self._open:
             self._open[key] = open_document(result.source)
         return self._open[key]
+
+    def prepare_tablet(self, results: Sequence["DocumentResult"], specs: Sequence[PartSpec]) -> None:
+        """Alle Seiten, die in die Mappen/Ordner kommen, vorab parallel aufbereiten (je Stück ein Durchgang)."""
+        for result in results:
+            units = []
+            for spec in specs:
+                part = select_part(result, spec)
+                if part is not None:
+                    units += [result.scans[i] for i in part.pages]
+            if units:
+                self.tablet.prepare(self.get(result), units)
 
     def close(self) -> None:
         for document in self._open.values():
@@ -179,7 +192,8 @@ def write_book(results: Sequence["DocumentResult"], specs: Sequence[PartSpec], p
             continue
         toc.append([1, result.title, len(book) + 1])
         for part in parts:
-            append_units(book, documents.get(result), [result.scans[i] for i in part.pages], optimize)
+            append_units(book, documents.get(result), [result.scans[i] for i in part.pages], optimize,
+                         documents.tablet)
         included.append(result.title)
     subject = subject or " / ".join(spec.display(naming) for spec in specs)
     if len(book):
@@ -200,11 +214,14 @@ def write_books(results: Sequence["DocumentResult"], export_dir: Path, program_n
     folder = export_dir / "Mappen"
     used: set = set()
     documents = _Documents()
+    specs = specs if specs is not None else program_specs(results)
     try:
+        if optimize:
+            documents.prepare_tablet(results, specs)
         return [
             write_book(results, [spec], unique_path(folder / f"{sanitize(program_name)} - {sanitize(spec.display(naming))}.pdf",
                                                     used), program_name, documents, naming, optimize)
-            for spec in (specs if specs is not None else program_specs(results))
+            for spec in specs
         ]
     finally:
         documents.close()
@@ -229,6 +246,8 @@ def write_musician_folders(results: Sequence["DocumentResult"], musicians: Seque
     documents = _Documents()
     used: set = set()
     try:
+        if optimize:
+            documents.prepare_tablet(results, [m.spec for m in musicians])
         for name, rows in group_by_name(musicians).items():
             folder = export_dir / "Musiker" / (sanitize(name) or "Unbenannt")
             for result in results:
@@ -245,7 +264,8 @@ def write_musician_folders(results: Sequence["DocumentResult"], musicians: Seque
                                        used)
                     folder.mkdir(parents=True, exist_ok=True)
                     document = fitz.open()
-                    append_units(document, documents.get(result), [result.scans[i] for i in part.pages], optimize)
+                    append_units(document, documents.get(result), [result.scans[i] for i in part.pages], optimize,
+                                 documents.tablet)
                     document.set_metadata({**document.metadata, "title": result.title, "author": result.composer,
                                            "subject": musician.spec.display(naming), "creator": "PDF-Notes"})
                     document.save(path, garbage=3, deflate=True)
