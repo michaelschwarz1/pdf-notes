@@ -10,7 +10,12 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageTk
 
-from .core import CONTINUATION, HEADER_FRACTION, IGNORE, ROSTER, START, DocumentResult, PageAnalysis, PageDecision
+from .sources import open_document
+
+from .core import (
+    CONTINUATION, HEADER_FRACTION, IGNORE, REGION_HEADER_FRACTION, ROSTER, START, DocumentResult, PageAnalysis,
+    PageDecision,
+)
 from .instruments import TUNINGS, PartLabel, instrument_names
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -228,7 +233,7 @@ class ReviewPanel:
         self.tree.item(
             doc_iid,
             text=f"{result.title}",
-            values=(f"{result.path.name} – {len(parts)} Stimmen", "", f"⚠ {review}" if review else "✓"),
+            values=(f"{result.name} – {len(parts)} Stimmen", "", f"⚠ {review}" if review else "✓"),
         )
         prefix = f"{result.title} - "
         for i, analysis in enumerate(analyses):
@@ -246,7 +251,7 @@ class ReviewPanel:
                 source += " · Kopie"
             certainty = "manuell" if analysis.manual else f"{analysis.confidence:.0%}"
             marker = "⚠" if analysis.needs_review else "  "
-            self.tree.insert(doc_iid, "end", iid=f"p{d}:{i}", text=f"{marker} Seite {i + 1}",
+            self.tree.insert(doc_iid, "end", iid=f"p{d}:{i}", text=f"{marker} Seite {analysis.page_label}",
                              values=(name, source, certainty), tags=tags)
 
     def _update_summary(self) -> None:
@@ -316,7 +321,8 @@ class ReviewPanel:
         if enabled:
             self._update_field_state()
         self.editor.configure(text="Seite zuordnen" if not self.current else
-                              f"Seite {self.current[1] + 1} zuordnen – {self.results[self.current[0]].path.name}")
+                              f"Seite {self.results[self.current[0]].scans[self.current[1]].page_label} zuordnen – "
+                              f"{self.results[self.current[0]].name}")
 
     def _set_state(self, widget: tk.Widget, state: str) -> None:
         if isinstance(widget, (tk.Frame, tk.LabelFrame)):
@@ -422,10 +428,8 @@ class ReviewPanel:
         self._render_job = self.canvas.after(150, self.show_preview)
 
     def _document(self, d: int):
-        import fitz  # type: ignore
-
         if d not in self.fitz_docs:
-            self.fitz_docs[d] = fitz.open(self.results[d].path)
+            self.fitz_docs[d] = open_document(self.results[d].source)
         return self.fitz_docs[d]
 
     def show_preview(self) -> None:
@@ -441,12 +445,26 @@ class ReviewPanel:
         import fitz  # type: ignore
 
         d, i = self.current
-        page = self._document(d)[i]
-        clip = page.rect
-        if self.preview_mode.get() == "header":
-            clip = fitz.Rect(clip.x0, clip.y0, clip.x1, clip.y0 + clip.height * HEADER_FRACTION)
-        zoom = min((width - 8) / clip.width, (height - 8) / clip.height)
-        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, colorspace=fitz.csRGB, alpha=False)
-        image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        scan = self.results[d].scans[i]
+        page = self._document(d)[scan.page_index]
+        header_only = self.preview_mode.get() == "header"
+        if scan.rotation:
+            # Gedreht eingescannte Seite: aufrecht rendern, Kopfbereich danach abschneiden.
+            view_w, view_h = (page.rect.height, page.rect.width) if scan.rotation % 180 else page.rect[2:]
+            visible_h = view_h * (HEADER_FRACTION if header_only else 1.0)
+            zoom = min((width - 8) / view_w, (height - 8) / visible_h)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom).prerotate(scan.rotation),
+                                  colorspace=fitz.csRGB, alpha=False)
+            image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            if header_only:
+                image = image.crop((0, 0, image.width, round(image.height * HEADER_FRACTION)))
+        else:
+            clip = fitz.Rect(scan.clip) if scan.clip else page.rect  # Seitenbereich bei mehreren Stimmen
+            if header_only:
+                fraction = REGION_HEADER_FRACTION if scan.clip else HEADER_FRACTION
+                clip = fitz.Rect(clip.x0, clip.y0, clip.x1, clip.y0 + clip.height * fraction)
+            zoom = min((width - 8) / clip.width, (height - 8) / clip.height)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, colorspace=fitz.csRGB, alpha=False)
+            image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
         self.photo = ImageTk.PhotoImage(image)
         self.canvas.create_image(width // 2, height // 2, image=self.photo, anchor="center")

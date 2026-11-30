@@ -124,12 +124,34 @@ def configure_ocr() -> OcrConfig:
     return _CONFIG
 
 
-def render_region(page: fitz.Page, top: float = 0.0, bottom: float = 1.0, dpi: int = 300) -> Image.Image:
-    """Rendert einen horizontalen Streifen der Seite (Anteile 0..1 der Seitenhöhe) in Graustufen."""
+def render_region(page: fitz.Page, top: float = 0.0, bottom: float = 1.0, dpi: int = 300,
+                  rotate: int = 0) -> Image.Image:
+    """Rendert einen horizontalen Streifen der Seite (Anteile 0..1 der Seitenhöhe) in Graustufen.
+
+    ``rotate`` dreht die Seite vor dem Zuschneiden (PyMuPDF-Konvention, Grad gegen den Uhrzeigersinn);
+    der Streifen bezieht sich dann auf die gedrehte Ansicht.
+    """
+    if rotate:
+        pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72).prerotate(rotate), colorspace=fitz.csGRAY,
+                              alpha=False)
+        image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+        return image.crop((0, round(image.height * top), image.width, round(image.height * bottom)))
     rect = page.rect
     clip = fitz.Rect(rect.x0, rect.y0 + rect.height * top, rect.x1, rect.y0 + rect.height * bottom)
     pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=fitz.csGRAY, alpha=False)
     return Image.frombytes("L", (pix.width, pix.height), pix.samples)
+
+
+def staff_lines_horizontal(page: fitz.Page) -> bool:
+    """Liegen die Notenlinien waagerecht? Bei Noten schwankt die Helligkeit über die Zeilen dann viel
+    stärker als über die Spalten; bei einer um 90° gedrehten Seite ist es umgekehrt."""
+    import statistics
+
+    pix = page.get_pixmap(dpi=40, colorspace=fitz.csGRAY, alpha=False)
+    image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    rows = image.resize((1, image.height), Image.BOX).tobytes()
+    columns = image.resize((image.width, 1), Image.BOX).tobytes()
+    return statistics.pstdev(rows) >= statistics.pstdev(columns)
 
 
 def ocr_words(image: Image.Image) -> List[OcrWord]:

@@ -29,6 +29,8 @@ class DecisionTests(unittest.TestCase):
             scan(""),                          # Folgeseite
             scan("Abendrot", "Klarinette in Bb 1"),
         ]
+        for number, item in enumerate(self.scans):
+            item.page_index = number
         self.decisions = classify_pages(self.scans, "Abendrot")
 
     def names(self, decisions):
@@ -66,6 +68,17 @@ class DecisionTests(unittest.TestCase):
         self.decisions[3] = PageDecision.manual_start(PartLabel("Flöte"))
         parts, _ = self.names(self.decisions)
         self.assertEqual(parts[-1][0], "Abendrot - Flöte (2)")
+
+
+class UniquePathTests(unittest.TestCase):
+    def test_same_name_twice_in_one_export_run(self):
+        from pdf_notes.core import unique_path
+
+        used = set()
+        first = unique_path(Path("out/Abendrot/Flöte.pdf"), used)
+        second = unique_path(Path("out/Abendrot/Flöte.pdf"), used)
+        third = unique_path(Path("out/abendrot/FLÖTE.pdf"), used)  # Windows: Groß/klein egal
+        self.assertEqual([first.name, second.name, third.name], ["Flöte.pdf", "Flöte (2).pdf", "FLÖTE (3).pdf"])
 
 
 class FormHelperTests(unittest.TestCase):

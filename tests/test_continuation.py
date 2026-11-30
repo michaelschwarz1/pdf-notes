@@ -14,7 +14,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 def load_fixture(name):
     data = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
-    return [PageScan(analyze_words([OcrWord(*w) for w in data[str(i + 1)]])) for i in range(len(data))]
+    return [PageScan(analyze_words([OcrWord(*w) for w in data[str(i + 1)]]), page_index=i) for i in range(len(data))]
 
 
 def multi_page_parts(scans, fallback):
@@ -53,7 +53,7 @@ class RealScoreTests(unittest.TestCase):
         data = json.loads((FIXTURES / "header_words.json").read_text(encoding="utf-8"))
         for prefix, fallback in [("Aben", "Abendrot Polka"), ("Mein", "Mein Heimadland")]:
             keys = [k for k in data if k.startswith(prefix)]
-            scans = [PageScan(analyze_words([OcrWord(*w) for w in data[k]])) for k in keys]
+            scans = [PageScan(analyze_words([OcrWord(*w) for w in data[k]]), page_index=i) for i, k in enumerate(keys)]
             _, parts, multi = multi_page_parts(scans, fallback)
             self.assertEqual(multi, {}, prefix)
             self.assertEqual(len(parts), len(scans), prefix)

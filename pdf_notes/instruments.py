@@ -38,7 +38,7 @@ CATALOG: Dict[str, Sequence[str]] = {
     "Posaune": ["Posaune", "Trombone", "Trombones"],
     "Bassposaune": ["Bassposaune", "Bass Trombone"],
     "Tuba": ["Tuba"],
-    "Bass": ["Bass", "Baß"],
+    "Bass": ["Bass", "Baß", "Basses"],
     "Kontrabass": ["Kontrabass", "String Bass", "Double Bass"],
     "E-Bass": ["E-Bass", "Electric Bass"],
     "Schlagzeug": ["Schlagzeug", "Drums", "Percussion", "Drum Set"],
@@ -203,7 +203,7 @@ _ROMAN_RE = re.compile(r"(?<![A-Za-z])(VIII|VII|VI|IV|V|III|II|I)(?![A-Za-z])")
 
 def _normalize(text: str) -> str:
     text = re.sub(r"\([^)]*\)?", " ", text)  # "(Bassflügelhorn /B)" ist nur ein Zusatz
-    text = re.sub(r"\b[Il](st)\b", r"1\1", text)  # OCR liest "1st" oft als "Ist"
+    text = re.sub(r"\b[Iil](st)\b", r"1\1", text)  # OCR liest "1st" oft als "Ist" oder "ist"
     text = re.sub(r"\b([A-G])[>♭»’](?![A-Za-z0-9])", r"\1b", text)  # "E♭" bzw. OCR "E>", "B»", "B’" -> "Eb"/"Bb"
     return _ROMAN_RE.sub(lambda m: _ROMAN[m.group(1)], text)  # römische Stimmnummern -> Ziffern
 

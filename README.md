@@ -25,7 +25,18 @@ Die App arbeitet in zwei Schritten, je ein Reiter:
 **1. Dateien & Analyse**
 - Dateien oder ganze Ordner hinzufügen (optional mit Unterordnern). Die Liste lässt sich per Klick
   an- und abwählen („Alle"/„Keine", Leertaste für markierte Zeilen). Analysiert werden nur die
-  angehakten Dateien. Ein Fehler in einer Datei bricht den Stapel nicht ab.
+  angehakten Stücke. Ein Fehler in einer Datei bricht den Stapel nicht ab.
+- **Eingabe:** PDFs oder Bilder (JPG, PNG, TIFF auch mehrseitig, BMP, WebP, HEIC vom iPhone).
+  Bilder im selben Ordner ergeben ein Stück, sortiert nach Dateiname („Foto 2" vor „Foto 10");
+  der Ordnername ist der Titel-Vorschlag. Fotos werden nach EXIF aufgerichtet und auf Druckauflösung
+  verkleinert. Mit „Fotos entzerren" wird das Blatt im Foto gesucht, Perspektive und Schräglage
+  werden korrigiert (bildfüllende Scans bleiben unverändert).
+- **Gedrehte Seiten** (quer oder kopfüber eingescannt) werden erkannt und im Export aufgerichtet.
+  Hoch/quer verraten die Notenlinien, kopfüber die Lesbarkeit der Kopfzeile.
+- **Mehrere Stimmen auf einer Seite** (z. B. vier Marschbuch-Stimmen im 2×2-Raster) werden an den
+  wiederholten Titeln bzw. Stimmbezeichnungen erkannt und als eigene Bereiche („Seite 3 oben links")
+  zugeordnet und zugeschnitten exportiert. Es wird immer die ganze Seite aufgeteilt; ein unlesbares Feld
+  erscheint mit ⚠ zur Zuordnung.
 - Bereits gelesene Dateien kommen aus dem Zwischenspeicher und sind in rund einer Sekunde fertig
   (`%LOCALAPPDATA%\PDF-Notes\cache`; erkannt am Dateiinhalt, Umbenennen schadet nicht).
 

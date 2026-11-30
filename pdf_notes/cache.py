@@ -9,22 +9,24 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Sequence
 
 from .ocr import OcrWord
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: Koordinaten in Punkt statt Pixel
 
 # region ("header" | "full") -> Seitenindex (als Text) -> Wörter
 CacheData = Dict[str, Dict[str, List[list]]]
 
 
-def file_key(path: str | Path, settings: str) -> str:
-    """Schlüssel aus Dateiinhalt und OCR-Einstellungen: Umbenennen schadet nicht, Änderungen schon."""
+def file_key(paths: str | Path | Sequence[str | Path], settings: str) -> str:
+    """Schlüssel aus Dateiinhalt(en) und OCR-Einstellungen: Umbenennen schadet nicht, Änderungen schon."""
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
+    for path in [paths] if isinstance(paths, (str, Path)) else paths:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        digest.update(b"|")
     digest.update(f"|v{CACHE_VERSION}|{settings}".encode())
     return digest.hexdigest()
 

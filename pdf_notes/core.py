@@ -13,11 +13,15 @@ from . import instruments
 from .instruments import PartLabel, fold
 from .cache import CacheData, OcrCache, file_key, words_from_json, words_to_json
 from .layout import HeaderInfo, analyze_words
-from .ocr import OcrWord, ocr_words, render_region
+from .ocr import OcrWord, ocr_words, render_region, staff_lines_horizontal
+from .regions import find_regions, is_multi_part_header
+from .sources import Source, open_document
 
 HEADER_FRACTION = 0.22  # oberer Seitenanteil, in dem Titel und Stimme fast immer stehen
 REVIEW_THRESHOLD = 0.85  # darunter wird eine Seite in der Ausgabe zur Prüfung markiert
 OCR_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
+OCR_DPI = 300
+REGION_HEADER_FRACTION = 0.35  # Kopfbereich eines Seitenbereichs (halbe/viertel Seiten sind niedriger)
 
 ProgressCallback = Callable[[int, int, str], None]
 
@@ -35,6 +39,7 @@ class PageAnalysis:
     copy_number: int = 1
     composer: str = ""
     manual: bool = False
+    page_label: str = ""  # "3" oder "3 oben links", wenn eine Seite mehrere Stimmen enthält
 
     @property
     def needs_review(self) -> bool:
@@ -62,10 +67,23 @@ class PageDecision:
         return cls(kind, None, "manuell", 1.0, manual=True)
 
 
+Clip = Tuple[float, float, float, float]  # Seitenbereich in Punkt (x0, y0, x1, y1)
+
+
 @dataclass
 class PageScan:
+    """Eine Einheit für Zuordnung und Export: eine ganze Seite oder ein Bereich davon."""
+
     header: HeaderInfo
     full: Optional[HeaderInfo] = None
+    page_index: int = 0
+    region: str = ""  # "", "links", "oben rechts", …
+    clip: Optional[Clip] = None  # None = ganze Seite
+    rotation: int = 0  # zusätzliche Drehung in Grad, mit der die Seite aufrecht steht (wie Matrix.prerotate)
+
+    @property
+    def page_label(self) -> str:
+        return f"{self.page_index + 1} {self.region}".strip()
 
     @property
     def label(self) -> Optional[PartLabel]:
@@ -176,12 +194,23 @@ def _read_regions(
     with ThreadPoolExecutor(max_workers=OCR_WORKERS) as pool:
         for start in range(0, len(pending), batch_size):
             batch = pending[start : start + batch_size]
-            images = [render_region(document[i], top, bottom) for i in batch]  # PyMuPDF nicht parallel nutzen
+            images = [render_region(document[i], top, bottom, dpi=OCR_DPI) for i in batch]  # PyMuPDF nicht parallel
             for index, words in zip(batch, pool.map(ocr_words, images)):
+                words = _to_page_points(words, document[index].rect, top)
                 results[index] = words
                 store[str(index)] = words_to_json(words)
             on_progress(len(batch))
     return results
+
+
+def _to_page_points(words: List[OcrWord], rect, top: float) -> List[OcrWord]:
+    """OCR liefert Pixel des gerenderten Streifens; umgerechnet in Seitenkoordinaten (Punkt)."""
+    scale = 72 / OCR_DPI
+    dy = rect.y0 + rect.height * top
+    return [
+        OcrWord(w.text, rect.x0 + w.x0 * scale, dy + w.y0 * scale, rect.x0 + w.x1 * scale, dy + w.y1 * scale, w.conf)
+        for w in words
+    ]
 
 
 def _progress_counter(progress: Optional[ProgressCallback], total: int, message: str) -> Callable[[int], None]:
@@ -209,18 +238,99 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
         document, indices, 0.0, HEADER_FRACTION, use_ocr,
         _progress_counter(progress, count, "Kopfbereiche"), store.setdefault("header", {}),
     )
-    scans = [PageScan(analyze_words(headers[i])) for i in indices]
+    header_infos = {i: analyze_words(headers[i]) for i in indices}
 
-    # 2. Seiten ohne Stimme im Kopf komplett lesen (Bezeichnung mittig/unten, Besetzungsliste).
-    missing = [i for i in indices if not scans[i].header.label and not scans[i].header.is_roster]
+    # 2. Ganze Seite lesen, wenn im Kopf keine Stimme steht (Bezeichnung mittig/unten, Besetzungsliste)
+    #    oder wenn derselbe Titel mehrfach im Kopf steht (mehrere Stimmen auf einer Seite).
+    multi = {i for i in indices if is_multi_part_header(header_infos[i].phrases, document[i].rect.width)}
+    missing = [i for i in indices if i in multi or not (header_infos[i].label or header_infos[i].is_roster)]
+    fulls: Dict[int, List[OcrWord]] = {}
     if missing:
         fulls = _read_regions(
             document, missing, 0.0, 1.0, use_ocr,
             _progress_counter(progress, len(missing), "Ganze Seiten"), store.setdefault("full", {}),
         )
-        for i in missing:
-            scans[i].full = analyze_words(fulls[i])
+
+    scans: List[PageScan] = []
+    for i in indices:
+        rect = document[i].rect
+        regions = find_regions(fulls[i], rect.width, rect.height) if i in multi else []
+        if not regions:
+            full = analyze_words(fulls[i]) if i in fulls else None
+            scans.append(PageScan(header_infos[i], full, page_index=i))
+            continue
+        for region in regions:
+            words = [w for w in fulls[i] if region.contains(w)]
+            header_limit = region.y0 + (region.y1 - region.y0) * REGION_HEADER_FRACTION
+            header = analyze_words([w for w in words if w.cy < header_limit])
+            clip = (rect.x0 + region.x0, rect.y0 + region.y0, rect.x0 + region.x1, rect.y0 + region.y1)
+            scans.append(PageScan(header, analyze_words(words), page_index=i, region=region.name, clip=clip))
+
+    # 3. Seiten ohne jede Angabe könnten gedreht eingescannt sein.
+    if use_ocr:
+        suspects = [k for k, scan in enumerate(scans) if _looks_unreadable(scan)]
+        step = _progress_counter(progress, len(suspects), "Drehung prüfen")
+        rotations = store.setdefault("rotation", {})
+        for k in suspects:
+            scans[k] = _rotated_scan(document, scans[k], rotations)
+            step(1)
     return scans
+
+
+def _looks_unreadable(scan: PageScan) -> bool:
+    """Keine Stimmbezeichnung gefunden. (Der Titel zählt nicht: Auf kopfstehenden Seiten liest die
+    OCR oft Bruchstücke, die wie ein Titel aussehen.)"""
+    return scan.clip is None and not (scan.label or scan.is_roster)
+
+
+def _text_score(words: List[OcrWord]) -> int:
+    """Zahl gut lesbarer Wörter: Maß dafür, ob eine Seite in dieser Lage richtig herum steht."""
+    return sum(1 for w in words if w.conf >= 75 and sum(ch.isalpha() for ch in w.text) >= 3)
+
+
+def _read_rotated(page, angle: int, top: float, bottom: float) -> List[OcrWord]:
+    """OCR in gedrehter Ansicht; Koordinaten in Punkt der gedrehten Ansicht."""
+    image = render_region(page, top, bottom, dpi=OCR_DPI, rotate=angle)
+    scale = 72 / OCR_DPI
+    view_height = (page.rect.width if angle % 180 else page.rect.height)
+    dy = view_height * top
+    return [OcrWord(w.text, w.x0 * scale, dy + w.y0 * scale, w.x1 * scale, dy + w.y1 * scale, w.conf)
+            for w in ocr_words(image)]
+
+
+def detect_rotation(page, current_header: List[OcrWord]) -> int:
+    """Drehung (Grad), mit der die Seite aufrecht steht; 0 = Seite steht richtig.
+
+    Notenlinien verraten hoch/quer; ob eine Seite kopfüber steht, entscheidet die Kopfzeile, die in
+    der richtigen Lage deutlich mehr lesbaren Text liefert. (Tesseracts eigene Lageerkennung ist bei
+    Noten unzuverlässig: zu wenig Text, zu viel Notenbild.)
+    """
+    if staff_lines_horizontal(page):
+        candidates, baseline = [180], _text_score(current_header)
+    else:
+        candidates, baseline = [90, 270], -1  # Linien senkrecht: sicher gedreht, nur die Richtung offen
+    best_angle, best_score = 0, baseline
+    for angle in candidates:
+        score = _text_score(_read_rotated(page, angle, 0.0, HEADER_FRACTION))
+        if score > best_score:
+            best_angle, best_score = angle, score
+    if best_angle == 180 and best_score < max(3, 2 * baseline):
+        return 0  # kopfüber nur bei klarem Vorsprung
+    return best_angle
+
+
+def _rotated_scan(document, scan: PageScan, rotations: Dict[str, int]) -> PageScan:
+    page = document[scan.page_index]
+    key = str(scan.page_index)
+    if key not in rotations:
+        header_words = [w for p in scan.header.phrases for w in p.words]
+        rotations[key] = detect_rotation(page, header_words)
+    angle = rotations[key]
+    if not angle:
+        return scan
+    header = analyze_words(_read_rotated(page, angle, 0.0, HEADER_FRACTION))
+    full = analyze_words(_read_rotated(page, angle, 0.0, 1.0)) if not header.label else None
+    return PageScan(header, full, page_index=scan.page_index, rotation=angle)
 
 
 # --- Seiten zu Stimmen zusammensetzen -----------------------------------------
@@ -365,8 +475,9 @@ def assemble_parts(
     current_analysis: Optional[PageAnalysis] = None
 
     for index, (scan, decision) in enumerate(zip(scans, decisions)):
-        page_number = index + 1
-        common = dict(raw_text=scan.raw_text, composer=scan.composer, manual=decision.manual)
+        page_number = scan.page_index + 1
+        common = dict(raw_text=scan.raw_text, composer=scan.composer, manual=decision.manual,
+                      page_label=scan.page_label)
 
         if decision.kind == IGNORE:
             analyses.append(PageAnalysis(page_number, title, "", "", "", confidence=1.0, source="ignoriert", **common))
@@ -395,7 +506,7 @@ def assemble_parts(
 
         name = build_output_name(title, analysis.instrument, analysis.voice)
         if analysis.source == "unbekannt":
-            name = f"{name} - Seite {page_number}"
+            name = f"{name} - Seite {scan.page_label}"
         seen[name] += 1
         analysis.copy_number = seen[name]
         if analysis.copy_number > 1:
@@ -415,20 +526,40 @@ def build_parts(scans: Sequence[PageScan], title: str) -> Tuple[List[PageAnalysi
 # --- Export ------------------------------------------------------------------
 
 
-def export_pages_as_pdf(document, page_indices: Sequence[int], output_path: str | Path) -> None:
+def export_units_as_pdf(document, units: Sequence[PageScan], output_path: str | Path) -> None:
+    """Ganze Seiten werden unverändert übernommen, Seitenbereiche als eigene Seite zugeschnitten."""
     import fitz  # type: ignore
 
     new_document = fitz.open()
-    for index in page_indices:
-        new_document.insert_pdf(document, from_page=index, to_page=index)
-    new_document.save(output_path)
+    for unit in units:
+        if unit.clip is None:
+            new_document.insert_pdf(document, from_page=unit.page_index, to_page=unit.page_index)
+            if unit.rotation:
+                new_page = new_document[-1]
+                new_page.set_rotation((new_page.rotation + unit.rotation) % 360)
+        else:
+            source = document[unit.page_index]
+            clip = _unrotated_clip(source, fitz.Rect(unit.clip))
+            # Im ungedrehten Raum zuschneiden und die Drehung der Vorlage übernehmen: so sieht der
+            # Ausschnitt genauso aus wie auf der Originalseite.
+            page = new_document.new_page(width=clip.width, height=clip.height)
+            page.show_pdf_page(page.rect, document, unit.page_index, clip=clip)
+            page.set_rotation(source.rotation)
+    new_document.save(output_path, garbage=3, deflate=True)
     new_document.close()
 
 
-def export_page_as_png(page, output_path: str | Path) -> None:
+def _unrotated_clip(page, clip):
+    """``show_pdf_page`` erwartet den Ausschnitt im ungedrehten Seitenraum; ``clip`` ist im gedrehten."""
+    return (clip * page.derotation_matrix).normalize() if page.rotation else clip
+
+
+def export_unit_as_png(document, unit: PageScan, output_path: str | Path) -> None:
     import fitz  # type: ignore
 
-    page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False).save(output_path)
+    page = document[unit.page_index]
+    clip = fitz.Rect(unit.clip) if unit.clip else None
+    page.get_pixmap(matrix=fitz.Matrix(2, 2).prerotate(unit.rotation), clip=clip, alpha=False).save(output_path)
 
 
 def export_root(export_dir: str | Path, title: str, group_by_title: bool) -> Path:
@@ -437,19 +568,33 @@ def export_root(export_dir: str | Path, title: str, group_by_title: bool) -> Pat
     return root / _sanitize_component(title, default="Unbekanntes Werk") if group_by_title else root
 
 
-def export_parts(document, parts: Sequence[Part], root: Path, export_format: str = "pdf",
-                 group_by_instrument: bool = False) -> None:
+def unique_path(path: Path, used: set) -> Path:
+    """Innerhalb eines Exportlaufs nichts überschreiben: zwei Stücke mit gleichem Titel (z. B. zwei
+    Ausgaben) erzeugen sonst gleichnamige Dateien. Ein Doppel bekommt " (2)", " (3)" … angehängt."""
+    candidate, number = path, 2
+    while str(candidate).lower() in used:
+        candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
+        number += 1
+    used.add(str(candidate).lower())
+    return candidate
+
+
+def export_parts(document, parts: Sequence[Part], scans: Sequence[PageScan], root: Path,
+                 export_format: str = "pdf", group_by_instrument: bool = False,
+                 used: Optional[set] = None) -> None:
+    used = used if used is not None else set()
     root.mkdir(parents=True, exist_ok=True)
     extension = "png" if str(export_format).lower() == "png" else "pdf"
     for part in parts:
         folder = root / _sanitize_component(part.folder, part.folder) if group_by_instrument and part.folder else root
         folder.mkdir(parents=True, exist_ok=True)
+        units = [scans[i] for i in part.pages]
         if extension == "pdf":
-            export_pages_as_pdf(document, part.pages, folder / f"{part.name}.pdf")
+            export_units_as_pdf(document, units, unique_path(folder / f"{part.name}.pdf", used))
         else:
-            for k, index in enumerate(part.pages, start=1):
-                suffix = f" - Seite {k}" if len(part.pages) > 1 else ""
-                export_page_as_png(document[index], folder / f"{part.name}{suffix}.png")
+            for k, unit in enumerate(units, start=1):
+                suffix = f" - Seite {k}" if len(units) > 1 else ""
+                export_unit_as_png(document, unit, unique_path(folder / f"{part.name}{suffix}.png", used))
 
 
 # --- Hauptablauf -------------------------------------------------------------
@@ -457,12 +602,21 @@ def export_parts(document, parts: Sequence[Part], root: Path, export_format: str
 
 @dataclass
 class DocumentResult:
-    """Analyse eines PDFs. Die Entscheidungen je Seite können vor dem Export geändert werden."""
+    """Analyse eines Stücks (PDF oder Bilder). Die Entscheidungen je Seite sind vor dem Export änderbar."""
 
-    path: Path
+    source: Source
     scans: List[PageScan]
     title: str
     decisions: List[PageDecision]
+
+    @property
+    def path(self) -> Path:
+        """PDF-Datei bzw. Ordner der Bilder."""
+        return self.source.paths[0].parent if self.source.is_images else self.source.paths[0]
+
+    @property
+    def name(self) -> str:
+        return self.path.name
 
     def assemble(self) -> Tuple[List[PageAnalysis], List[Part]]:
         return assemble_parts(self.scans, self.decisions, self.title)
@@ -474,6 +628,27 @@ def _cache_settings(use_ocr: bool) -> str:
     return f"{HEADER_FRACTION}|{use_ocr}|{configure_ocr().languages}"
 
 
+def analyze_source(
+    source: Source,
+    page_limit: int | None = None,
+    use_ocr: bool = True,
+    progress: Optional[ProgressCallback] = None,
+    cache: Optional[OcrCache] = None,
+) -> DocumentResult:
+    settings = _cache_settings(use_ocr) + (f"|fotos={source.correct_photos}" if source.is_images else "")
+    key = file_key(source.paths, settings) if cache else ""
+    store = cache.load(key) if cache else {}
+    document = open_document(source)
+    try:
+        scans = scan_document(document, page_limit, use_ocr, progress, store)
+    finally:
+        document.close()
+    if cache:
+        cache.save(key, store)
+    title = document_title(scans, fallback=source.name)
+    return DocumentResult(source, scans, title, classify_pages(scans, title))
+
+
 def analyze_pdf(
     pdf_path: str | Path,
     page_limit: int | None = None,
@@ -481,19 +656,8 @@ def analyze_pdf(
     progress: Optional[ProgressCallback] = None,
     cache: Optional[OcrCache] = None,
 ) -> DocumentResult:
-    import fitz  # type: ignore
-
-    key = file_key(pdf_path, _cache_settings(use_ocr)) if cache else ""
-    store = cache.load(key) if cache else {}
-    document = fitz.open(pdf_path)
-    try:
-        scans = scan_document(document, page_limit, use_ocr, progress, store)
-    finally:
-        document.close()
-    if cache:
-        cache.save(key, store)
-    title = document_title(scans, fallback=Path(pdf_path).stem)
-    return DocumentResult(Path(pdf_path), scans, title, classify_pages(scans, title))
+    """Eine einzelne Datei (PDF oder Bild) analysieren."""
+    return analyze_source(Source.from_path(pdf_path), page_limit, use_ocr, progress, cache)
 
 
 def export_document(
@@ -503,17 +667,19 @@ def export_document(
     group_by_title: bool = False,
     group_by_instrument: bool = False,
     skip_copies: bool = False,
+    used: Optional[set] = None,
 ) -> int:
-    """Exportiert alle Stimmen eines Dokuments; liefert die Zahl der exportierten Stimmen."""
-    import fitz  # type: ignore
+    """Exportiert alle Stimmen eines Dokuments; liefert die Zahl der exportierten Stimmen.
 
+    ``used`` sammelt die Dateinamen eines Exportlaufs über mehrere Dokumente hinweg.
+    """
     _, parts = result.assemble()
     if skip_copies:
         parts = [p for p in parts if p.copy_number == 1]
-    document = fitz.open(result.path)
+    document = open_document(result.source)
     try:
         root = export_root(export_dir, result.title, group_by_title)
-        export_parts(document, parts, root, export_format, group_by_instrument)
+        export_parts(document, parts, result.scans, root, export_format, group_by_instrument, used)
     finally:
         document.close()
     return len(parts)

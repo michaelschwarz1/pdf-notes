@@ -12,12 +12,20 @@ from pathlib import Path
 from typing import Callable, Dict, List
 
 from .cache import OcrCache
-from .core import DocumentResult, analyze_pdf, export_document, register_instrument
+from .core import DocumentResult, analyze_source, export_document, register_instrument
 from .ocr import configure_ocr
 from .review import ReviewPanel
 from .settings import Settings, cache_dir, load_settings, save_settings
+from .sources import IMAGE_EXTENSIONS, Source, find_inputs, group_sources
 
 CHECKED, UNCHECKED = "☑", "☐"
+
+
+FILE_TYPES = [
+    ("PDF und Bilder", " ".join(f"*{ext}" for ext in [".pdf", *sorted(IMAGE_EXTENSIONS)])),
+    ("PDF-Dateien", "*.pdf"),
+    ("Bilder", " ".join(f"*{ext}" for ext in sorted(IMAGE_EXTENSIONS))),
+]
 
 
 def find_pdfs(folder: Path, recursive: bool) -> List[Path]:
@@ -47,11 +55,13 @@ class PdfNotesApp:
         self.recursive = tk.BooleanVar(value=s.recursive)
         self.ocr_if_empty = tk.BooleanVar(value=s.ocr_if_empty)
         self.use_cache = tk.BooleanVar(value=s.use_cache)
+        self.correct_photos = tk.BooleanVar(value=s.correct_photos)
         self.custom_instruments = tk.StringVar(value=s.custom_instruments)
         self.status_text = tk.StringVar(value="Bereit")
 
         self.events: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.checked: Dict[str, bool] = {}
+        self.sources: Dict[str, Source] = {}
         self.busy = False
 
         self.notebook = ttk.Notebook(root)
@@ -72,7 +82,8 @@ class PdfNotesApp:
     # --- Reiter 1: Dateien ------------------------------------------------------
 
     def _build_files_tab(self, frame: tk.Frame) -> None:
-        tk.Label(frame, text="PDF-Dateien (anklicken zum An-/Abwählen)", anchor="w").pack(fill="x")
+        tk.Label(frame, text="Stücke: PDFs oder Bilder – Bilder im selben Ordner ergeben ein Stück "
+                              "(anklicken zum An-/Abwählen)", anchor="w").pack(fill="x")
         buttons = tk.Frame(frame)
         buttons.pack(fill="x", pady=(4, 4))
         tk.Button(buttons, text="Dateien hinzufügen…", command=self.add_files).pack(side="left")
@@ -86,7 +97,7 @@ class PdfNotesApp:
         list_frame.pack(fill="both", expand=True, pady=(0, 10))
         self.files = ttk.Treeview(list_frame, columns=("check", "name", "status"), show="headings", height=12)
         self.files.heading("check", text="")
-        self.files.heading("name", text="Datei")
+        self.files.heading("name", text="Datei bzw. Bilderordner")
         self.files.heading("status", text="Status")
         self.files.column("check", width=36, stretch=False, anchor="center")
         self.files.column("name", width=600)
@@ -104,6 +115,8 @@ class PdfNotesApp:
                        variable=self.ocr_if_empty).pack(anchor="w")
         tk.Checkbutton(options, text="Zwischenspeicher nutzen (bereits gelesene Dateien öffnen sofort)",
                        variable=self.use_cache).pack(anchor="w")
+        tk.Checkbutton(options, text="Fotos entzerren (Blatt im Foto finden, Perspektive und Schräglage korrigieren)",
+                       variable=self.correct_photos).pack(anchor="w")
         tk.Label(options, text="Eigene Instrumente (kommagetrennt)", anchor="w").pack(fill="x", pady=(6, 0))
         tk.Entry(options, textvariable=self.custom_instruments).pack(fill="x", pady=(2, 0))
 
@@ -112,19 +125,23 @@ class PdfNotesApp:
         tk.Label(frame, textvariable=self.status_text, anchor="w", fg="blue").pack(fill="x")
 
     def _add_paths(self, paths: List[Path]) -> int:
+        """Pfade gruppieren (Bilder je Ordner zu einem Stück) und hinzufügen."""
+        return self._add_sources(group_sources(paths))
+
+    def _add_sources(self, sources: List[Source]) -> int:
         added = 0
-        for path in paths:
-            key = str(path.resolve())
+        for source in sources:
+            key = source.key
             if key in self.checked:
                 continue
             self.checked[key] = True
-            self.files.insert("", "end", iid=key, values=(CHECKED, str(path), ""))
+            self.sources[key] = source
+            self.files.insert("", "end", iid=key, values=(CHECKED, source.display, ""))
             added += 1
         return added
 
     def add_files(self) -> None:
-        selected = filedialog.askopenfilenames(filetypes=[("PDF-Dateien", "*.pdf")],
-                                               initialdir=self.settings.last_input_dir or None)
+        selected = filedialog.askopenfilenames(filetypes=FILE_TYPES, initialdir=self.settings.last_input_dir or None)
         if selected:
             self.settings.last_input_dir = str(Path(selected[0]).parent)
         self._add_paths([Path(p) for p in selected])
@@ -134,14 +151,15 @@ class PdfNotesApp:
         if not selected:
             return
         self.settings.last_input_dir = selected
-        added = self._add_paths(find_pdfs(Path(selected), self.recursive.get()))
-        self.status_text.set(f"{added} PDF-Dateien aus {selected} hinzugefügt")
+        added = self._add_sources(find_inputs(Path(selected), self.recursive.get()))
+        self.status_text.set(f"{added} Stücke aus {selected} hinzugefügt")
 
     def clear_files(self) -> None:
         if self.busy:
             return
         self.files.delete(*self.files.get_children())
         self.checked.clear()
+        self.sources.clear()
 
     def set_all(self, value: bool) -> None:
         for key in self.checked:
@@ -198,6 +216,8 @@ class PdfNotesApp:
         for name in self.custom_instruments.get().split(","):
             register_instrument(name)
         use_ocr, cache = self.ocr_if_empty.get(), OcrCache(cache_dir()) if self.use_cache.get() else None
+        for key in selected:
+            self.sources[key].correct_photos = self.correct_photos.get()
         self.save_settings()
         self.set_busy(True)
         for key in selected:
@@ -209,10 +229,11 @@ class PdfNotesApp:
         def work() -> None:
             results: List[DocumentResult] = []
             for number, key in enumerate(selected, start=1):
-                self.post(lambda n=number, k=key: self.status_text.set(f"Datei {n}/{len(selected)}: {Path(k).name}"))
+                source = self.sources[key]
+                self.post(lambda n=number, s=source: self.status_text.set(f"Stück {n}/{len(selected)}: {s.name}"))
                 try:
-                    result = analyze_pdf(key, use_ocr=use_ocr, cache=cache,
-                                         progress=lambda done, total, step, k=key: status(k, f"{step} {done}/{total}"))
+                    result = analyze_source(source, use_ocr=use_ocr, cache=cache,
+                                            progress=lambda done, total, step, k=key: status(k, f"{step} {done}/{total}"))
                 except Exception as exc:  # pragma: no cover - UI path
                     status(key, f"Fehler: {exc}")
                     continue
@@ -259,12 +280,12 @@ class PdfNotesApp:
         self.review.summary.set("Exportiere …")
 
         def work() -> None:
-            exported, errors = 0, []
+            exported, errors, used = 0, [], set()
             for result in results:
                 try:
-                    exported += export_document(result, output_dir, **options)
+                    exported += export_document(result, output_dir, used=used, **options)
                 except Exception as exc:  # pragma: no cover - UI path
-                    errors.append(f"{result.path.name}: {exc}")
+                    errors.append(f"{result.name}: {exc}")
             self.post(lambda: self._export_done(output_dir, exported, errors))
 
         threading.Thread(target=work, daemon=True).start()
@@ -290,6 +311,7 @@ class PdfNotesApp:
         s.recursive = self.recursive.get()
         s.ocr_if_empty = self.ocr_if_empty.get()
         s.use_cache = self.use_cache.get()
+        s.correct_photos = self.correct_photos.get()
         s.custom_instruments = self.custom_instruments.get()
         try:
             save_settings(s)

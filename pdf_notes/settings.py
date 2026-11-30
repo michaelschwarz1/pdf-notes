@@ -33,6 +33,7 @@ class Settings:
     recursive: bool = False
     ocr_if_empty: bool = True
     use_cache: bool = True
+    correct_photos: bool = True
     custom_instruments: str = ""
     last_input_dir: str = ""
 

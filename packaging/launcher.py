@@ -31,6 +31,12 @@ def selftest(pdf: str, export_dir: str, log_path: str) -> int:
             ImageTk.PhotoImage(Image.new("RGB", (4, 4)), master=root)
             root.destroy()
             log.write("gui: ok\n")
+
+            from pdf_notes.sources import HEIC_SUPPORTED
+
+            if not HEIC_SUPPORTED:
+                raise RuntimeError("HEIC-Unterstützung (pillow-heif) fehlt im Paket")
+            log.write("heic: ok\n")
             log.write("OK\n")
             return 0
         except Exception:

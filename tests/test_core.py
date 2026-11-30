@@ -271,7 +271,7 @@ class EnglishScanTests(unittest.TestCase):
 
     def test_parts_of_whole_document(self):
         data = json.loads((FIXTURE.parent / "bugler_header_words.json").read_text(encoding="utf-8"))
-        scans = [PageScan(analyze_words([OcrWord(*w) for w in ws])) for ws in data.values()]
+        scans = [PageScan(analyze_words([OcrWord(*w) for w in ws]), page_index=i) for i, ws in enumerate(data.values())]
         title = document_title(scans, fallback="x")
         self.assertEqual(title, "Bugler’s Holiday")
         analyses, parts = build_parts(scans, title)
@@ -356,6 +356,8 @@ class PartAssemblyTests(unittest.TestCase):
             self.scan(""),                            # Folgeseite ohne Kopf
             self.scan("Abendrot"),                    # Titel, aber Stimme unlesbar
         ]
+        for number, item in enumerate(scans):
+            item.page_index = number
         analyses, parts = build_parts(scans, "Abendrot")
         self.assertEqual([p.name for p in parts], [
             "Abendrot - Flöte",

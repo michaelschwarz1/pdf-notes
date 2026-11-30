@@ -20,16 +20,18 @@ Ziel: Keine Seite landet mehr ungeprüft als „Unbekannt" im Export.
 | **OCR-Ergebnisse zwischenspeichern** | Gleiche Datei erneut öffnen = sofort fertig (Schlüssel: Datei-Hash) | S |
 | **Einstellungen merken** | Letzte Ordner, Optionen und eigene Instrumente bleiben über Neustarts erhalten | S |
 
-## Phase 2 – Mehr Eingabeformate
+## Phase 2 – Mehr Eingabeformate ✅
 
-Ziel: Auch Handyfotos und unordentliche Scans verarbeiten.
+Umgesetzt am 30.11.2026.
 
-| Funktion | Nutzen | Aufwand |
-|---|---|---|
-| **Bilder als Eingabe** | JPG, PNG, TIFF (auch mehrseitig), HEIC vom iPhone; mehrere Bilder = ein Stück | M |
-| **Drehung erkennen** | Quer oder kopfüber gescannte Seiten automatisch aufrichten (Tesseract OSD) | S |
-| **Fotos entzerren** | Schräg fotografierte Blätter gerade ziehen und zuschneiden | M |
-| **A3-Doppelseiten teilen** | Zwei nebeneinander gescannte Seiten in zwei A4-Seiten trennen | M |
+| Funktion | Umsetzung |
+|---|---|
+| **Bilder als Eingabe** | JPG, PNG, TIFF (mehrseitig), BMP, WebP, HEIC; Bilder eines Ordners = ein Stück |
+| **Drehung erkennen** | Eigene Erkennung über Notenlinien und Lesbarkeit der Kopfzeile (Tesseract-OSD ist bei Noten unzuverlässig) |
+| **Fotos entzerren** | Blatt im Foto finden, Perspektive und Schräglage korrigieren; ohne OpenCV |
+| **Mehrere Stimmen pro Seite teilen** | Raster aus wiederholten Titeln/Bezeichnungen (2×1, 1×2, 2×2 …), z. B. Marschbuch-Format |
+
+Offen: Die Foto-Korrektur ist bisher nur mit nachgestellten Fotos getestet, nicht mit echten Handyfotos.
 
 ## Phase 3 – Ausgabe für Tablet und Verteilung
 
