@@ -155,7 +155,8 @@ def stacked_labels(phrases: Sequence[Phrase], width: float, height: float) -> Li
     Nur die jeweils erste Bezeichnung einer Höhe zählt; Treffer mitten in der Zeile (Stichnoten wie
     "Play Tuba") liegen nicht am linken Rand.
     """
-    labels = [p for p in _anchor_labels(phrases) if p.x0 < 0.3 * width]
+    # Im unteren Fünftel beginnt keine eigene Stimme mehr ("Bells" als Instrumentenwechsel am Seitenende).
+    labels = [p for p in _anchor_labels(phrases) if p.x0 < 0.3 * width and p.y0 < 0.8 * height]
     rows = _cluster([p.y0 for p in labels], height * 0.2)
     if len(rows) < 2:
         return []
