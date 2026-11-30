@@ -371,6 +371,9 @@ class ReviewPanel:
                 return
             decision = PageDecision.manual_kind(kind)
         self.results[d].decisions[i] = decision
+        learned = self.app.memory.remember_decision(self.results[d], i, decision)
+        if learned:
+            self.app.status_text.set(f"Gelernt: „{learned}“ bedeutet {decision.label.instrument}")
         self._after_change(d, i, go_next)
 
     def reset_page(self) -> None:
@@ -381,6 +384,7 @@ class ReviewPanel:
         d, i = self.current
         result = self.results[d]
         result.decisions[i] = classify_pages(result.scans, result.title)[i]
+        self.app.memory.forget_decision(result, i)
         self._after_change(d, i, go_next=False)
 
     def apply_title(self) -> None:
@@ -391,6 +395,7 @@ class ReviewPanel:
         title = self.title_var.get().strip()
         if title:
             self.results[d].title = title
+            self.app.memory.remember_title(self.results[d], title)
             self._after_change(d, self.current[1] if self.current else 0, go_next=False)
 
     def _after_change(self, d: int, i: int, go_next: bool) -> None:

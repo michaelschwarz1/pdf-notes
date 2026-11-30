@@ -74,6 +74,18 @@ Die App hat vier Reiter:
   spielt, bekommt mehrere Zeilen. Gleichwertige Bezeichnungen werden berücksichtigt (Bass = Tuba,
   Bariton = Euphonium).
 
+**Erweiterte Erkennung** (Reiter 1, optional): „Ganze Seiten lesen" findet auch zwei Stimmen
+untereinander auf einer Seite (z. B. zwei halbseitige Stimmen). Die Analyse dauert dabei etwa doppelt so lange.
+Ist die Teilung nur aus Stimmbezeichnungen erschlossen (kein wiederholter Titel), wird sie zur Prüfung markiert.
+
+**Aus Korrekturen lernen:** Jede Korrektur im Reiter „Prüfen" wird gespeichert
+(`%APPDATA%\PDF-Notes\corrections.json`).
+- Öffnest du dasselbe Stück wieder (erkannt am Inhalt), sind Zuordnungen und geänderter Titel sofort da.
+- Hat die OCR eine Bezeichnung falsch gelesen (z. B. „BASS CLARINK"), lernt die Erkennung diese Schreibweise
+  und ordnet sie künftig selbst richtig zu. Gelernt wird nur, was dem Instrumentnamen deutlich ähnelt.
+- Jede Korrektur ist zugleich ein Testfall: `python tools/evaluate_corrections.py` zeigt, wie viele deiner
+  Korrekturen die Erkennung inzwischen selbst schafft (mit `--ohne-gelernte` ohne gelernte Schreibweisen).
+
 Einstellungen (Ordner, Optionen, eigene Instrumente) bleiben über Neustarts erhalten
 (`%APPDATA%\PDF-Notes\settings.json`).
 

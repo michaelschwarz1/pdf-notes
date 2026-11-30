@@ -49,16 +49,16 @@ Umgesetzt am 30.11.2026 (Reiter „3. Export" und „4. Besetzung").
 
 Offen: Ob forScore/MobileSheets die Metadaten-Felder genau so übernehmen, ist nicht auf einem Tablet geprüft.
 
-## Phase 4 – Erkennung verbessern
+## Phase 4 – Erkennung verbessern (teilweise ✅)
 
-Ziel: Weniger Korrekturen, auch bei schwierigen Vorlagen.
+| Funktion | Stand |
+|---|---|
+| **Aus Korrekturen lernen** | ✅ Korrekturen bleiben pro Stück erhalten, falsch gelesene Schreibweisen werden gelernt, Testfälle per `tools/evaluate_corrections.py` |
+| **Zwei Stimmen untereinander auf einer Seite** | ✅ Option „Ganze Seiten lesen"; ohne wiederholten Titel zur Prüfung markiert |
+| **Lokales KI-Modell (Ollama)** | später – vorbereitet im Branch `feature/local-ai` (gegen simulierten Server getestet, nicht mit echtem Modell) |
+| **Handschriftliche Stimmbezeichnungen** | später, über das KI-Modell |
 
-| Funktion | Nutzen | Aufwand |
-|---|---|---|
-| **Aus Korrekturen lernen** | Korrekturen aus Phase 1 speichern: als neue Testfälle und als Zuordnung „OCR-Text → Stimme" für das nächste Mal | M |
-| **Lokales Vision-Modell (optional)** | Nur für unsichere Seiten ein KI-Modell über Ollama befragen, offline, nutzt die Grafikkarte | L |
-| **Zwei Stimmen an verschiedenen Stellen einer Seite** | Zweite Stimmbezeichnung mitten auf der Seite erkennen | M |
-| **Handschriftliche Stimmbezeichnungen** | Über das Vision-Modell | – |
+**Jetzt:** Rückmeldungen der Nutzer sammeln, bevor weitere Funktionen dazukommen.
 
 ## Phase 5 – Betrieb und Weitergabe
 

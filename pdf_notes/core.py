@@ -81,6 +81,7 @@ class PageScan:
     region: str = ""  # "", "links", "oben rechts", …
     clip: Optional[Clip] = None  # None = ganze Seite
     rotation: int = 0  # zusätzliche Drehung in Grad, mit der die Seite aufrecht steht (wie Matrix.prerotate)
+    weak_region: bool = False  # Bereich nur aus Bezeichnungen untereinander erschlossen: prüfen
 
     @property
     def page_label(self) -> str:
@@ -231,7 +232,7 @@ def _progress_counter(progress: Optional[ProgressCallback], total: int, message:
 
 def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
                   progress: Optional[ProgressCallback] = None,
-                  store: Optional[CacheData] = None) -> List[PageScan]:
+                  store: Optional[CacheData] = None, full_pages: bool = False) -> List[PageScan]:
     """Liest Kopfbereiche (und bei Bedarf ganze Seiten). ``store`` wird als Zwischenspeicher ergänzt."""
     store = store if store is not None else {}
     count = len(document) if page_limit is None else min(page_limit, len(document))
@@ -247,6 +248,8 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
     # 2. Ganze Seite lesen, wenn im Kopf keine Stimme steht (Bezeichnung mittig/unten, Besetzungsliste)
     #    oder wenn derselbe Titel mehrfach im Kopf steht (mehrere Stimmen auf einer Seite).
     multi = {i for i in indices if is_multi_part_header(header_infos[i].phrases, document[i].rect.width)}
+    if full_pages:  # Option "Ganze Seiten lesen": auch Stimmen untereinander finden
+        multi = set(indices)
     missing = [i for i in indices if i in multi or not (header_infos[i].label or header_infos[i].is_roster)]
     fulls: Dict[int, List[OcrWord]] = {}
     if missing:
@@ -258,7 +261,7 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
     scans: List[PageScan] = []
     for i in indices:
         rect = document[i].rect
-        regions = find_regions(fulls[i], rect.width, rect.height) if i in multi else []
+        regions = find_regions(fulls[i], rect.width, rect.height, allow_stacked=full_pages) if i in multi else []
         if not regions:
             full = analyze_words(fulls[i]) if i in fulls else None
             scans.append(PageScan(header_infos[i], full, page_index=i))
@@ -268,7 +271,8 @@ def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
             header_limit = region.y0 + (region.y1 - region.y0) * REGION_HEADER_FRACTION
             header = analyze_words([w for w in words if w.cy < header_limit])
             clip = (rect.x0 + region.x0, rect.y0 + region.y0, rect.x0 + region.x1, rect.y0 + region.y1)
-            scans.append(PageScan(header, analyze_words(words), page_index=i, region=region.name, clip=clip))
+            scans.append(PageScan(header, analyze_words(words), page_index=i, region=region.name, clip=clip,
+                                  weak_region=region.weak))
 
     # 3. Seiten ohne jede Angabe könnten gedreht eingescannt sein.
     if use_ocr:
@@ -461,6 +465,8 @@ def classify_pages(scans: Sequence[PageScan], title: str) -> List[PageDecision]:
             decision = PageDecision(CONTINUATION, None, "folgeseite", 0.6)
         elif label:
             confidence = label.score if scan.source == "kopf" else label.score * 0.9
+            if scan.weak_region:
+                confidence *= 0.8  # Teilung nur aus Bezeichnungen untereinander erschlossen
             if label.page > 1 or (not page_has_title and has_current):
                 confidence *= 0.7  # Folgeseite ohne passende erste Seite oder Stimme ohne Titel: prüfen
             decision = PageDecision(START, label, scan.source, round(confidence, 2))
@@ -507,7 +513,7 @@ def assemble_parts(
 
         folder: Optional[str] = None
         if decision.kind == ROSTER:
-            analysis = PageAnalysis(page_number, title, "Besetzungsliste", "", "", confidence=1.0,
+            analysis = PageAnalysis(page_number, title, "Besetzungsliste", "", "", confidence=decision.confidence,
                                     source="besetzung", **common)
         elif decision.kind == START and decision.label is not None:
             label = decision.label
@@ -552,6 +558,7 @@ class DocumentResult:
     title: str
     decisions: List[PageDecision]
     composer: str = ""
+    content_key: str = ""  # Prüfsumme des Inhalts: findet gespeicherte Korrekturen wieder
 
     @property
     def path(self) -> Path:
@@ -578,19 +585,21 @@ def analyze_source(
     use_ocr: bool = True,
     progress: Optional[ProgressCallback] = None,
     cache: Optional[OcrCache] = None,
+    full_pages: bool = False,
 ) -> DocumentResult:
     settings = _cache_settings(use_ocr) + (f"|fotos={source.correct_photos}" if source.is_images else "")
     key = file_key(source.paths, settings) if cache else ""
     store = cache.load(key) if cache else {}
     document = open_document(source)
     try:
-        scans = scan_document(document, page_limit, use_ocr, progress, store)
+        scans = scan_document(document, page_limit, use_ocr, progress, store, full_pages)
     finally:
         document.close()
     if cache:
         cache.save(key, store)
     title = document_title(scans, fallback=source.name)
-    return DocumentResult(source, scans, title, classify_pages(scans, title), document_composer(scans))
+    return DocumentResult(source, scans, title, classify_pages(scans, title), document_composer(scans),
+                          file_key(source.paths, "inhalt"))
 
 
 def analyze_pdf(
@@ -599,9 +608,10 @@ def analyze_pdf(
     use_ocr: bool = True,
     progress: Optional[ProgressCallback] = None,
     cache: Optional[OcrCache] = None,
+    full_pages: bool = False,
 ) -> DocumentResult:
     """Eine einzelne Datei (PDF oder Bild) analysieren."""
-    return analyze_source(Source.from_path(pdf_path), page_limit, use_ocr, progress, cache)
+    return analyze_source(Source.from_path(pdf_path), page_limit, use_ocr, progress, cache, full_pages)
 
 
 def extract_from_pdf(

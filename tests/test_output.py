@@ -111,7 +111,8 @@ class ReportTests(unittest.TestCase):
             write_overview([FakeResult("Polka", ["Flöte", "2. Klarinette in B"])], path)
             raw = path.read_bytes()
             self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))  # BOM: Excel erkennt UTF-8
-            rows = list(csv.reader(path.open(encoding="utf-8-sig"), delimiter=";"))
+            with path.open(encoding="utf-8-sig") as handle:
+                rows = list(csv.reader(handle, delimiter=";"))
             self.assertEqual(rows[0][0], "Stück")
             self.assertEqual(rows[2][2:5], ["Klarinette in B", "B", "2. Stimme"])
 

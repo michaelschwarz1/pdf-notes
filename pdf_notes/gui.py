@@ -12,11 +12,12 @@ from typing import Callable, Dict, List
 
 from .cache import OcrCache
 from .core import DocumentResult, analyze_source, register_instrument
+from .memory import CorrectionMemory
 from .ocr import configure_ocr
 from .band_tab import BandPanel
 from .export_tab import ExportPanel
 from .review import ReviewPanel
-from .settings import Settings, cache_dir, load_settings, save_settings
+from .settings import Settings, cache_dir, config_dir, load_settings, save_settings
 from .sources import IMAGE_EXTENSIONS, Source, find_inputs, group_sources
 
 CHECKED, UNCHECKED = "☑", "☐"
@@ -41,7 +42,7 @@ def default_output_dir() -> Path:
 
 
 class PdfNotesApp:
-    def __init__(self, root: tk.Tk, settings: Settings | None = None) -> None:
+    def __init__(self, root: tk.Tk, settings: Settings | None = None, memory: CorrectionMemory | None = None) -> None:
         self.root = root
         self.root.title("PDF Notes Extractor")
         self.root.geometry("1150x800")
@@ -57,9 +58,12 @@ class PdfNotesApp:
         self.ocr_if_empty = tk.BooleanVar(value=s.ocr_if_empty)
         self.use_cache = tk.BooleanVar(value=s.use_cache)
         self.correct_photos = tk.BooleanVar(value=s.correct_photos)
+        self.full_pages = tk.BooleanVar(value=s.full_pages)
         self.custom_instruments = tk.StringVar(value=s.custom_instruments)
         self.status_text = tk.StringVar(value="Bereit")
 
+        self.memory = memory if memory is not None else CorrectionMemory(config_dir() / "corrections.json")
+        self.memory.register_aliases()  # gelernte Schreibweisen gelten sofort
         self.events: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.checked: Dict[str, bool] = {}
         self.sources: Dict[str, Source] = {}
@@ -127,6 +131,11 @@ class PdfNotesApp:
                        variable=self.correct_photos).pack(anchor="w")
         tk.Label(options, text="Eigene Instrumente (kommagetrennt)", anchor="w").pack(fill="x", pady=(6, 0))
         tk.Entry(options, textvariable=self.custom_instruments).pack(fill="x", pady=(2, 0))
+
+        extra = tk.LabelFrame(frame, text="Erweiterte Erkennung (langsamer)", padx=8, pady=6)
+        extra.pack(fill="x", pady=(8, 0))
+        tk.Checkbutton(extra, text="Ganze Seiten lesen – findet auch zwei Stimmen untereinander auf einer Seite "
+                                   "(etwa doppelte Analysezeit)", variable=self.full_pages).pack(anchor="w")
 
         self.analyze_button = tk.Button(frame, text="Ausgewählte analysieren", command=self.analyze, width=26)
         self.analyze_button.pack(anchor="w", pady=(10, 6))
@@ -226,6 +235,8 @@ class PdfNotesApp:
         use_ocr, cache = self.ocr_if_empty.get(), OcrCache(cache_dir()) if self.use_cache.get() else None
         for key in selected:
             self.sources[key].correct_photos = self.correct_photos.get()
+        memory = self.memory.snapshot()  # der Thread liest eine Kopie, die Oberfläche schreibt weiter
+        full_pages = self.full_pages.get()
         self.save_settings()
         self.set_busy(True)
         for key in selected:
@@ -240,15 +251,17 @@ class PdfNotesApp:
                 source = self.sources[key]
                 self.post(lambda n=number, s=source: self.status_text.set(f"Stück {n}/{len(selected)}: {s.name}"))
                 try:
-                    result = analyze_source(source, use_ocr=use_ocr, cache=cache,
+                    result = analyze_source(source, use_ocr=use_ocr, cache=cache, full_pages=full_pages,
                                             progress=lambda done, total, step, k=key: status(k, f"{step} {done}/{total}"))
                 except Exception as exc:  # pragma: no cover - UI path
                     status(key, f"Fehler: {exc}")
                     continue
+                restored = memory.apply(result)
                 results.append(result)
                 analyses, parts = result.assemble()
                 review = sum(a.needs_review for a in analyses)
-                status(key, f"{result.title}: {len(parts)} Stimmen" + (f", ⚠ {review} prüfen" if review else ""))
+                status(key, f"{result.title}: {len(parts)} Stimmen" + (f", ⚠ {review} prüfen" if review else "")
+                       + (f", {restored} Korrekturen übernommen" if restored else ""))
             self.post(lambda: self._analysis_done(results))
 
         threading.Thread(target=work, daemon=True).start()
@@ -280,6 +293,7 @@ class PdfNotesApp:
         s.ocr_if_empty = self.ocr_if_empty.get()
         s.use_cache = self.use_cache.get()
         s.correct_photos = self.correct_photos.get()
+        s.full_pages = self.full_pages.get()
         s.custom_instruments = self.custom_instruments.get()
         e = self.exporter
         s.export_parts, s.naming_template = e.export_parts.get(), e.template.get()

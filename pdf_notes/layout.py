@@ -14,6 +14,7 @@ from .ocr import OcrWord
 GENRES = {
     "marsch", "konzertmarsch", "polka", "walzer", "galopp", "ländler", "landler", "choral",
     "ouvertüre", "ouverture", "medley", "foxtrott", "boarischer", "mazurka", "intrade", "hymne",
+    "march", "waltz", "overture", "selections",
 }
 ROSTER_LINE = re.compile(r"^\s*\d{1,2}\s*[xX×]\s+\S")
 

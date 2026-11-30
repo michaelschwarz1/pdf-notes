@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from typing import List, Sequence
 
 from .instruments import fold, parse_part_label
-from .layout import Phrase, group_phrases
+from .layout import GENRES, Phrase, group_phrases
 from .ocr import OcrWord
 
 
@@ -23,6 +23,7 @@ class Region:
     y0: float
     x1: float
     y1: float
+    weak: bool = False  # nur aus Bezeichnungen untereinander erschlossen: bitte prüfen
 
     def contains(self, word: OcrWord) -> bool:
         cx = (word.x0 + word.x1) / 2
@@ -43,13 +44,18 @@ def _title_like(phrases: Sequence[Phrase]) -> List[Phrase]:
     return result
 
 
+def _title_key(text: str) -> str:
+    """Titel ohne Gattungswort: "KING March - SIZE" (Untertitel in die Zeile gerutscht) = "KING - SIZE"."""
+    return fold(" ".join(word for word in text.split() if word.lower().strip(",.") not in GENRES))
+
+
 def repeated_titles(phrases: Sequence[Phrase]) -> List[Phrase]:
     """Die größte Gruppe gleichlautender Titelzeilen (mindestens zwei), sonst leer."""
     candidates = _title_like(phrases)
     best: List[Phrase] = []
     for phrase in candidates:
-        key = fold(phrase.text)
-        group = [p for p in candidates if SequenceMatcher(None, key, fold(p.text)).ratio() >= 0.8]
+        key = _title_key(phrase.text)
+        group = [p for p in candidates if SequenceMatcher(None, key, _title_key(p.text)).ratio() >= 0.8]
         if len(group) > len(best):
             best = group
     return best if len(best) >= 2 else []
@@ -73,15 +79,30 @@ def _names(rows: int, cols: int) -> List[List[str]]:
     return [[f"{v} {h}".strip() for h in horizontal] for v in vertical]
 
 
-def side_by_side_labels(phrases: Sequence[Phrase], width: float) -> List[Phrase]:
-    """Stimmbezeichnungen in verschiedenen Spalten ("1st Bb Clarinet" links, "3rd Bb Clarinet" rechts)."""
-    labels = []
+ANCHOR_MIN_CONF = 70  # Notenrauschen ("aT asses" ~ "Basses") hat deutlich geringere OCR-Sicherheit
+
+
+def _anchor_labels(phrases: Sequence[Phrase]) -> List[Phrase]:
+    """Gut lesbare Stimmbezeichnungen, die als Anker für eine Seitenteilung taugen."""
+    result = []
     for phrase in phrases:
+        if phrase.conf < ANCHOR_MIN_CONF:
+            continue
         label = parse_part_label(phrase.text)
         if label and label.score >= 0.75:
-            labels.append(phrase)
-    columns = _cluster([(p.x0 + p.x1) / 2 for p in labels], width * 0.3)
-    return labels if len(columns) >= 2 else []
+            result.append(phrase)
+    return result
+
+
+def side_by_side_labels(phrases: Sequence[Phrase], width: float) -> List[Phrase]:
+    """Stimmbezeichnungen in verschiedenen Spalten auf gleicher Höhe ("1st Bb Clarinet" links,
+    "3rd Bb Clarinet" rechts). Die gleiche Höhe schließt Angaben im Notentext aus ("Solo Becken")."""
+    labels = _anchor_labels(phrases)
+    for anchor in labels:
+        same_row = [p for p in labels if abs(p.y0 - anchor.y0) <= 2 * max(p.height, anchor.height)]
+        if len(_cluster([(p.x0 + p.x1) / 2 for p in same_row], width * 0.3)) >= 2:
+            return labels
+    return []
 
 
 def is_multi_part_header(phrases: Sequence[Phrase], width: float) -> bool:
@@ -121,7 +142,21 @@ def _column_count(titles: Sequence[Phrase], labels: Sequence[Phrase], width: flo
     return best_count
 
 
-def find_regions(words: Sequence[OcrWord], width: float, height: float) -> List[Region]:
+def stacked_labels(phrases: Sequence[Phrase], width: float, height: float) -> List[Phrase]:
+    """Stimmbezeichnungen am linken Rand in deutlich verschiedener Höhe (zwei Stimmen untereinander).
+
+    Nur die jeweils erste Bezeichnung einer Höhe zählt; Treffer mitten in der Zeile (Stichnoten wie
+    "Play Tuba") liegen nicht am linken Rand.
+    """
+    labels = [p for p in _anchor_labels(phrases) if p.x0 < 0.3 * width]
+    rows = _cluster([p.y0 for p in labels], height * 0.2)
+    if len(rows) < 2:
+        return []
+    return [min((p for p in labels if p.y0 in row), key=lambda p: p.x0) for row in rows]
+
+
+def find_regions(words: Sequence[OcrWord], width: float, height: float,
+                 allow_stacked: bool = False) -> List[Region]:
     """Teilt die Seite in ein Raster aus Stimmen; eine leere Liste heißt: nur eine Stimme.
 
     Anker sind wiederholte Titel und Stimmbezeichnungen. Aus ihnen ergeben sich Zahl der Spalten und
@@ -132,6 +167,10 @@ def find_regions(words: Sequence[OcrWord], width: float, height: float) -> List[
     titles = repeated_titles(phrases)
     labels = side_by_side_labels(phrases, width)
     anchors = titles + labels
+    weak = False
+    if len(anchors) < 2 and allow_stacked:
+        anchors = labels = stacked_labels(phrases, width, height)
+        weak = True
     if len(anchors) < 2:
         return []
     column_count = _column_count(titles, labels, width)
@@ -150,7 +189,7 @@ def find_regions(words: Sequence[OcrWord], width: float, height: float) -> List[
 
     names = _names(len(rows), column_count)
     return [
-        Region(names[r][c], x_edges[c], y_edges[r], x_edges[c + 1], y_edges[r + 1])
+        Region(names[r][c], x_edges[c], y_edges[r], x_edges[c + 1], y_edges[r + 1], weak)
         for r in range(len(rows))
         for c in range(column_count)
     ]
