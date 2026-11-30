@@ -1,18 +1,29 @@
 from __future__ import annotations
 
+import queue
+import threading
 import tkinter as tk
 from pathlib import Path
 import tkinter.filedialog as filedialog
 import tkinter.messagebox as messagebox
 
 from .core import extract_from_pdf
+from .ocr import configure_ocr
+
+SOURCE_LABELS = {
+    "kopf": "",
+    "seite": " [im Seiteninhalt gefunden]",
+    "folgeseite": " [Folgeseite]",
+    "besetzung": "",
+    "unbekannt": " [nicht erkannt]",
+}
 
 
 class PdfNotesApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("PDF Notes Extractor")
-        self.root.geometry("700x460")
+        self.root.geometry("820x560")
 
         self.pdf_path = tk.StringVar()
         self.output_dir = tk.StringVar(value=str(Path.cwd() / "exports"))
@@ -20,9 +31,14 @@ class PdfNotesApp:
         self.export_format = tk.StringVar(value="pdf")
         self.custom_instruments = tk.StringVar(value="")
         self.group_by_instrument = tk.BooleanVar(value=False)
+        self.skip_copies = tk.BooleanVar(value=False)
         self.status_text = tk.StringVar(value="Bereit")
+        self.events: "queue.Queue[tuple]" = queue.Queue()
 
         self._build_ui()
+        warning = configure_ocr().warning
+        if warning:
+            self.status_text.set(warning)
 
     def _build_ui(self) -> None:
         frame = tk.Frame(self.root, padx=16, pady=16)
@@ -59,11 +75,19 @@ class PdfNotesApp:
             onvalue=True,
             offvalue=False,
         ).pack(side="left", padx=(16, 0))
+        tk.Checkbutton(
+            format_row,
+            text="Kopien derselben Stimme nur einmal",
+            variable=self.skip_copies,
+            onvalue=True,
+            offvalue=False,
+        ).pack(side="left", padx=(16, 0))
 
         tk.Label(frame, text="Optionale Instrumente (kommagetrennt)", anchor="w").pack(fill="x")
         tk.Entry(frame, textvariable=self.custom_instruments).pack(fill="x", pady=(4, 10))
 
-        tk.Button(frame, text="Start verarbeiten", command=self.process_pdf, width=24).pack(anchor="w", pady=(8, 12))
+        self.start_button = tk.Button(frame, text="Start verarbeiten", command=self.process_pdf, width=24)
+        self.start_button.pack(anchor="w", pady=(8, 12))
 
         tk.Label(frame, textvariable=self.status_text, anchor="w", fg="blue").pack(fill="x")
         self.log = tk.Text(frame, height=14, wrap="word")
@@ -86,31 +110,58 @@ class PdfNotesApp:
             return
 
         output_dir = Path(self.output_dir.get())
-        output_dir.mkdir(parents=True, exist_ok=True)
+        options = dict(
+            ocr_if_empty=self.ocr_if_empty.get(),
+            export_dir=output_dir,
+            export_format=self.export_format.get(),
+            custom_instruments=[v.strip() for v in self.custom_instruments.get().split(",") if v.strip()],
+            group_by_instrument=self.group_by_instrument.get(),
+            skip_copies=self.skip_copies.get(),
+            progress=lambda done, total, step: self.events.put(("progress", f"{step}: {done}/{total}")),
+        )
+        self.start_button.config(state="disabled")
         self.status_text.set("Verarbeite PDF...")
         self.log.delete("1.0", tk.END)
 
-        custom_instruments = [value.strip() for value in self.custom_instruments.get().split(",") if value.strip()]
+        def work() -> None:
+            try:
+                self.events.put(("done", extract_from_pdf(pdf_path, **options), output_dir))
+            except Exception as exc:  # pragma: no cover - UI path
+                self.events.put(("error", exc))
 
-        try:
-            analyses = extract_from_pdf(
-                pdf_path,
-                ocr_if_empty=self.ocr_if_empty.get(),
-                export_dir=output_dir,
-                export_format=self.export_format.get(),
-                custom_instruments=custom_instruments,
-                group_by_instrument=self.group_by_instrument.get(),
-            )
-        except Exception as exc:  # pragma: no cover - UI path
-            messagebox.showerror("Fehler", str(exc))
-            self.status_text.set("Fehler")
-            return
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(100, self._poll_events)
 
+    def _poll_events(self) -> None:
+        """Tk darf nur im Hauptthread angefasst werden, daher kommen Ergebnisse über eine Queue."""
+        while not self.events.empty():
+            event = self.events.get()
+            if event[0] == "progress":
+                self.status_text.set(event[1])
+            elif event[0] == "error":
+                self.start_button.config(state="normal")
+                self.status_text.set("Fehler")
+                messagebox.showerror("Fehler", str(event[1]))
+                return
+            elif event[0] == "done":
+                self._show_results(*event[1:])
+                return
+        self.root.after(100, self._poll_events)
+
+    def _show_results(self, analyses, output_dir: Path) -> None:
+        self.start_button.config(state="normal")
+        review = [a for a in analyses if a.needs_review]
         for analysis in analyses:
-            self.log.insert(tk.END, f"Seite {analysis.page_number}: {analysis.output_name}\n")
-
-        self.status_text.set(f"Fertig: {len(analyses)} Seiten exportiert")
-        messagebox.showinfo("Fertig", f"{len(analyses)} Seiten wurden als {self.export_format.get().upper()} nach {output_dir} exportiert.")
+            marker = "⚠ " if analysis.needs_review else "   "
+            copy = " [Kopie]" if analysis.copy_number > 1 else ""
+            self.log.insert(
+                tk.END,
+                f"{marker}Seite {analysis.page_number:>3}: {analysis.output_name}"
+                f"{SOURCE_LABELS.get(analysis.source, '')}{copy}  ({analysis.confidence:.0%})\n",
+            )
+        summary = f"Fertig: {len(analyses)} Seiten, {len(review)} zur Prüfung markiert"
+        self.status_text.set(summary)
+        messagebox.showinfo("Fertig", f"{summary}.\nExport nach {output_dir}")
 
 
 def main() -> None:

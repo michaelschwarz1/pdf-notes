@@ -1,34 +1,55 @@
+"""OCR-Anbindung: liefert erkannte Wörter mit Position statt nur Fließtext."""
+
 from __future__ import annotations
 
+import logging
 import os
-import re
 import shutil
-from typing import Optional
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Optional
 
 import fitz
-import numpy as np
 from PIL import Image
 
 try:
     import pytesseract
-    from pytesseract import TesseractNotFoundError
 except ImportError:  # pragma: no cover
     pytesseract = None
-    TesseractNotFoundError = RuntimeError
 
-try:
-    from paddleocr import PaddleOCR
-except ImportError:  # pragma: no cover
-    PaddleOCR = None
+log = logging.getLogger(__name__)
 
-_PADDLE_OCR_ENGINE: Optional["PaddleOCR"] = None
+PROJECT_TESSDATA = Path(__file__).resolve().parent.parent / "tessdata"
+WANTED_LANGUAGES = ("deu", "eng")
 
 
-def render_page_image(page: fitz.Page, dpi: int = 220) -> Image.Image:
-    matrix = fitz.Matrix(dpi / 72.0, dpi / 72.0)
-    pix = page.get_pixmap(matrix=matrix, alpha=False)
-    mode = "RGB" if pix.n < 4 else "RGBA"
-    return Image.frombytes(mode, [pix.width, pix.height], pix.samples)
+@dataclass(frozen=True)
+class OcrWord:
+    text: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    conf: float
+
+    @property
+    def height(self) -> float:
+        return self.y1 - self.y0
+
+    @property
+    def cy(self) -> float:
+        return (self.y0 + self.y1) / 2
+
+
+@dataclass
+class OcrConfig:
+    binary: Optional[str]
+    tessdata: Optional[str]
+    languages: str
+    warning: Optional[str] = None
+
+
+_CONFIG: Optional[OcrConfig] = None
 
 
 def _find_tesseract_binary() -> Optional[str]:
@@ -39,53 +60,90 @@ def _find_tesseract_binary() -> Optional[str]:
         return candidate
     if shutil.which("tesseract"):
         return shutil.which("tesseract")
-    common_paths = [
+    for path in (
         r"C:\Program Files\Tesseract-OCR\tesseract.exe",
         r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-    ]
-    for path in common_paths:
+    ):
         if os.path.exists(path):
             return path
     return None
 
 
-def ocr_image(image: Image.Image, languages: str = "deu+eng") -> str:
-    tesseract_path = _find_tesseract_binary()
-    if pytesseract is not None and tesseract_path is not None:
-        pytesseract.pytesseract.tesseract_cmd = tesseract_path
-        try:
-            return pytesseract.image_to_string(image, lang=languages).strip()
-        except Exception:
-            pass
+def _find_tessdata() -> Optional[str]:
+    """Bevorzugt einen projektlokalen tessdata-Ordner (enthält das deutsche Modell)."""
+    explicit = os.environ.get("PDF_NOTES_TESSDATA")
+    if explicit:
+        return explicit
+    if (PROJECT_TESSDATA / "deu.traineddata").exists():
+        return str(PROJECT_TESSDATA)
+    return os.environ.get("TESSDATA_PREFIX")
 
-    if PaddleOCR is not None:
-        return _paddle_ocr_text(image)
 
-    raise RuntimeError(
-        "Keine OCR-Engine gefunden. Installiere Tesseract oder paddleocr."
+def configure_ocr() -> OcrConfig:
+    """Findet Tesseract und die Sprachmodelle. Das Ergebnis wird zwischengespeichert."""
+    global _CONFIG
+    if _CONFIG is not None:
+        return _CONFIG
+
+    binary = _find_tesseract_binary()
+    if binary is None:
+        _CONFIG = OcrConfig(None, None, "", "Tesseract wurde nicht gefunden. Bitte installieren (siehe README).")
+        return _CONFIG
+
+    pytesseract.pytesseract.tesseract_cmd = binary
+    tessdata = _find_tessdata()
+    if tessdata:
+        # Über die Umgebung statt --tessdata-dir: pytesseract zerlegt Pfade mit Leerzeichen sonst falsch.
+        os.environ["TESSDATA_PREFIX"] = tessdata
+
+    try:
+        available = set(pytesseract.get_languages(config=""))
+    except Exception as exc:  # pragma: no cover - abhängig von der Installation
+        _CONFIG = OcrConfig(binary, tessdata, "", f"Tesseract konnte nicht gestartet werden: {exc}")
+        return _CONFIG
+
+    languages = [lang for lang in WANTED_LANGUAGES if lang in available]
+    warning = None
+    if "deu" not in available:
+        warning = (
+            "Deutsches OCR-Modell fehlt, Umlaute und Instrumentnamen werden schlechter erkannt. "
+            "Abhilfe: python -m pdf_notes.setup_ocr"
+        )
+        log.warning(warning)
+    if not languages:
+        languages = sorted(available - {"osd"})[:1]
+    _CONFIG = OcrConfig(binary, tessdata, "+".join(languages), warning)
+    return _CONFIG
+
+
+def render_region(page: fitz.Page, top: float = 0.0, bottom: float = 1.0, dpi: int = 300) -> Image.Image:
+    """Rendert einen horizontalen Streifen der Seite (Anteile 0..1 der Seitenhöhe) in Graustufen."""
+    rect = page.rect
+    clip = fitz.Rect(rect.x0, rect.y0 + rect.height * top, rect.x1, rect.y0 + rect.height * bottom)
+    pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=fitz.csGRAY, alpha=False)
+    return Image.frombytes("L", (pix.width, pix.height), pix.samples)
+
+
+def ocr_words(image: Image.Image) -> List[OcrWord]:
+    """Erkennt Wörter samt Bounding-Box. psm 11 (sparse text) passt zu verstreuten Kopfzeilen."""
+    config = configure_ocr()
+    if not config.languages:
+        raise RuntimeError(config.warning or "Keine OCR-Engine verfügbar.")
+    data = pytesseract.image_to_data(
+        image, lang=config.languages, config="--psm 11", output_type=pytesseract.Output.DICT
     )
-
-
-def _paddle_ocr_text(image: Image.Image) -> str:
-    global _PADDLE_OCR_ENGINE
-    if _PADDLE_OCR_ENGINE is None:
-        _PADDLE_OCR_ENGINE = PaddleOCR(use_angle_cls=True, lang="de")
-
-    image_array = np.asarray(image.convert("RGB"))
-    result = _PADDLE_OCR_ENGINE.ocr(image_array)
-    lines: list[str] = []
-    for block in result:
-        if len(block) < 2:
+    words: List[OcrWord] = []
+    for i, text in enumerate(data["text"]):
+        text = (text or "").strip()
+        if not text:
             continue
-        for item in block[1]:
-            if len(item) < 2:
-                continue
-            text = str(item[1][0]).strip()
-            if text:
-                lines.append(text)
-    return "\n".join(lines).strip()
+        left, top = data["left"][i], data["top"][i]
+        words.append(
+            OcrWord(text, left, top, left + data["width"][i], top + data["height"][i], float(data["conf"][i]))
+        )
+    return words
 
 
-def ocr_page(page: fitz.Page, dpi: int = 220) -> str:
-    image = render_page_image(page, dpi=dpi)
-    return ocr_image(image)
+def ocr_page(page: fitz.Page, dpi: int = 300) -> str:
+    """Fließtext der ganzen Seite (für Diagnosezwecke)."""
+    return " ".join(word.text for word in ocr_words(render_region(page, dpi=dpi)))

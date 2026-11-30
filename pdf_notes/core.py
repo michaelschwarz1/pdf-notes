@@ -1,66 +1,24 @@
 from __future__ import annotations
 
+import os
 import re
-from dataclasses import dataclass
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
-from typing import List, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .ocr import ocr_page
+from . import instruments
+from .instruments import PartLabel, fold
+from .layout import HeaderInfo, analyze_words
+from .ocr import OcrWord, ocr_words, render_region
 
-COMMON_INSTRUMENT_WORDS = {
-    "trompete",
-    "horn",
-    "klarinette",
-    "flöte",
-    "oboe",
-    "fagott",
-    "violine",
-    "viola",
-    "cello",
-    "kontrabass",
-    "piano",
-    "saxophon",
-    "saxofon",
-    "tuba",
-    "harfe",
-    "lyra",
-    "gitarre",
-    "schlagzeug",
-    "posaune",
-    "klavier",
-    "basson",
-}
+HEADER_FRACTION = 0.22  # oberer Seitenanteil, in dem Titel und Stimme fast immer stehen
+REVIEW_THRESHOLD = 0.85  # darunter wird eine Seite in der Ausgabe zur Prüfung markiert
+OCR_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
 
-INSTRUMENT_VARIANTS = {
-    "flugelhorn": "Flügelhorn",
-    "fligelhorn": "Flügelhorn",
-    "fluegelhorn": "Flügelhorn",
-    "flügelhorn": "Flügelhorn",
-    "fliigelhorn": "Flügelhorn",
-    "fliigelhor": "Flügelhorn",
-    "flügelhor": "Flügelhorn",
-    "flote": "Flöte",
-    "fleute": "Flöte",
-    "flöte": "Flöte",
-}
-
-COMMON_NON_INSTRUMENT_WORDS = {
-    "mein",
-    "heimatland",
-    "marsch",
-    "seite",
-    "stimme",
-    "voice",
-    "part",
-    "titel",
-    "title",
-    "page",
-    "score",
-    "partitur",
-    "komponist",
-    "composed",
-    "by",
-}
+ProgressCallback = Callable[[int, int, str], None]
 
 
 @dataclass
@@ -71,228 +29,233 @@ class PageAnalysis:
     voice: str
     output_name: str
     raw_text: str
+    confidence: float = 0.0
+    source: str = ""  # kopf | seite | folgeseite | besetzung | unbekannt
+    copy_number: int = 1
+    composer: str = ""
+
+    @property
+    def needs_review(self) -> bool:
+        return self.confidence < REVIEW_THRESHOLD
 
 
-class RuleBasedExtractor:
-    def __init__(self, custom_instruments: Sequence[str] | None = None) -> None:
-        self.custom_instruments = [
-            self._normalize_token(token)
-            for token in (custom_instruments or [])
-            if self._normalize_token(token)
-        ]
+@dataclass
+class PageScan:
+    header: HeaderInfo
+    full: Optional[HeaderInfo] = None
 
-    def analyze_text(self, text: str, page_number: int = 1, default_title: str | None = None) -> PageAnalysis:
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        title = self._extract_title(lines, default_title=default_title)
-        instrument = self._extract_instrument(lines, title=title)
-        voice = self._extract_voice(lines)
-        output_name = build_output_name(title, instrument, voice)
-        return PageAnalysis(
-            page_number=page_number,
-            title=title,
-            instrument=instrument,
-            voice=voice,
-            output_name=output_name,
-            raw_text=text,
-        )
+    @property
+    def label(self) -> Optional[PartLabel]:
+        if self.header.label:
+            return self.header.label
+        return self.full.label if self.full else None
 
-    def _extract_title(self, lines: List[str], default_title: str | None = None) -> str:
-        candidates = []
-        for line in lines:
-            if self._looks_like_metadata(line):
-                continue
-            if len(re.findall(r"\w+", line)) >= 2:
-                candidates.append(self._clean_value(line))
-        if candidates:
-            return candidates[0]
-        if default_title:
-            return self._clean_value(default_title)
-        for line in lines:
-            if not self._looks_like_metadata(line) and len(re.findall(r"\w+", line)) >= 1:
-                return self._clean_value(line)
-        if lines:
-            return self._clean_value(lines[0])
-        return "Unbekanntes Werk"
+    @property
+    def source(self) -> str:
+        return "kopf" if self.header.label else "seite"
 
-    def _extract_instrument(self, lines: List[str], title: str | None = None) -> str:
-        for line in lines:
-            if self._should_ignore_for_instrument(line, title):
-                continue
-            normalized_instrument = self._normalize_instrument_line(line)
-            if normalized_instrument:
-                return normalized_instrument
-        return "Unbekannt"
+    @property
+    def is_roster(self) -> bool:
+        return self.header.is_roster or bool(self.full and self.full.is_roster)
 
-    def _extract_voice(self, lines: List[str]) -> str:
-        for line in lines:
-            lowered = line.lower()
-            if re.search(r"(\d+\.?\s*stimme|stimme\s*\d+|voice\s*\d+|part\s*\d+)", lowered):
-                return self._clean_value(line)
-            if re.search(r"\b(sopran|alt|tenor|bass)\b", lowered):
-                return self._clean_value(line)
-        return "Unbekannt"
+    @property
+    def title(self) -> str:
+        return self.header.title or (self.full.title if self.full else "")
 
-    def _should_ignore_for_instrument(self, line: str, title: str | None) -> bool:
-        if self._is_voice_line(line):
-            return True
-        if self._looks_like_page_label(line):
-            return True
-        if self._is_list_row(line):
-            return True
-        if title and self._normalize_token(title) == self._normalize_token(line):
-            return True
-        return False
+    @property
+    def composer(self) -> str:
+        return self.header.composer or (self.full.composer if self.full else "")
 
-    def _looks_like_metadata(self, line: str) -> bool:
-        if self._is_voice_line(line):
-            return True
-        if self._looks_like_page_label(line):
-            return True
-        if self._is_list_row(line):
-            return True
-        if self._matches_custom_instrument(line):
-            return True
-        return self._matches_known_instrument_words(line)
-
-    def _looks_like_instrument_line(self, line: str) -> bool:
-        if self._matches_custom_instrument(line):
-            return True
-        if self._matches_known_instrument_words(line):
-            return True
-        tokens = re.findall(r"[a-zäöüß]+", line.lower())
-        if not tokens:
-            return False
-        if len(tokens) > 3:
-            return False
-        if any(token in COMMON_NON_INSTRUMENT_WORDS for token in tokens):
-            return False
-        if len(tokens) == 1 and len(tokens[0]) >= 4:
-            return True
-        if len(tokens) == 2 and any(len(token) >= 4 for token in tokens):
-            return True
-        return False
-
-    def _matches_custom_instrument(self, line: str) -> bool:
-        normalized = self._normalize_token(line)
-        if not normalized:
-            return False
-        for instrument in self.custom_instruments:
-            if re.search(rf"\b{re.escape(instrument)}\b", normalized):
-                return True
-        return False
-
-    def _normalize_instrument_line(self, line: str) -> str | None:
-        normalized = self._normalize_token(line)
-        if not normalized:
-            return None
-
-        if self._matches_custom_instrument(line):
-            return self._clean_value(line)
-
-        for variant, canonical in INSTRUMENT_VARIANTS.items():
-            if re.search(rf"\b{re.escape(variant)}\b", normalized):
-                number = self._extract_instrument_number(normalized, variant)
-                if number:
-                    return f"{canonical} {number}"
-                return canonical
-
-        if self._matches_known_instrument_words(line):
-            base = self._strip_voice_qualifiers(line)
-            number = self._extract_instrument_number(normalized, line)
-            if number and not re.search(rf"\b{re.escape(number)}\b", base):
-                base = f"{base} {number}"
-            return self._clean_value(base)
-
-        tokens = re.findall(r"[a-zäöüß]+", normalized)
-        if len(tokens) <= 3 and not any(token in COMMON_NON_INSTRUMENT_WORDS for token in tokens):
-            return self._clean_value(line)
-        return None
-
-    def _extract_instrument_number(self, normalized_line: str, variant: str) -> str | None:
-        pattern_before = re.search(rf"\b(\d+)\.?\s*{re.escape(variant)}\b", normalized_line)
-        if pattern_before:
-            return pattern_before.group(1)
-        pattern_after = re.search(rf"\b{re.escape(variant)}\s*(\d+)\b", normalized_line)
-        if pattern_after:
-            return pattern_after.group(1)
-        generic_number = re.search(r"\b(\d+)\b", normalized_line)
-        if generic_number:
-            return generic_number.group(1)
-        return None
-
-    def _strip_voice_qualifiers(self, line: str) -> str:
-        stripped = re.sub(r"\b(stimme|voice|part)\b.*$", "", line, flags=re.I).strip()
-        return re.sub(r"[\-–:]$", "", stripped).strip()
-
-    def _is_list_row(self, line: str) -> bool:
-        lowered = line.lower()
-        return bool(re.search(r"^\s*\d+\s*x\s*|\d+\s*x\s+.*in\s+\w+", lowered))
-
-    def _matches_known_instrument_words(self, line: str) -> bool:
-        lowered = line.lower()
-        for instrument in COMMON_INSTRUMENT_WORDS:
-            if re.search(rf"\b{re.escape(instrument)}\b", lowered):
-                return True
-        for variant in INSTRUMENT_VARIANTS:
-            if re.search(rf"\b{re.escape(variant)}\b", lowered):
-                return True
-        return False
-
-    def _is_voice_line(self, line: str) -> bool:
-        lowered = line.lower()
-        return bool(re.search(r"(\d+\.?\s*stimme|stimme\s*\d+|voice\s*\d+|part\s*\d+|\b(sopran|alt|tenor|bass)\b)", lowered))
-
-    def _looks_like_page_label(self, line: str) -> bool:
-        lowered = line.lower()
-        return bool(re.search(r"\b(seite|page|p\.?\s*\d+)\b", lowered))
-
-    def _normalize_token(self, value: str) -> str:
-        normal = re.sub(r"[^a-zäöüß0-9]+", " ", value.lower()).strip()
-        return self._apply_ocr_corrections(normal)
-
-    def _apply_ocr_corrections(self, value: str) -> str:
-        if not value:
-            return value
-        corrections = {
-            "fliigelhorn": "flugelhorn",
-            "fliigelhor": "flugelhorn",
-            "flügelhor": "flugelhorn",
-            "flügelhorm": "flugelhorn",
-            "flügelhornn": "flugelhorn",
-            "fluegelhor": "flugelhorn",
-            "fluegelhornn": "flugelhorn",
-            "flugelhorm": "flugelhorn",
-            "flugelhornn": "flugelhorn",
-        }
-        for typo, fix in corrections.items():
-            if typo in value:
-                value = value.replace(typo, fix)
-        return value
-
-    def _clean_value(self, value: str) -> str:
-        cleaned = re.sub(r"\s+", " ", value).strip(" -\t")
-        return cleaned or "Unbekannt"
+    @property
+    def raw_text(self) -> str:
+        return "\n".join(p.text for p in (self.full or self.header).phrases)
 
 
-def build_output_name(title: str, instrument: str, voice: str) -> str:
+@dataclass
+class Part:
+    name: str
+    pages: List[int] = field(default_factory=list)
+    folder: Optional[str] = None
+    copy_number: int = 1
+
+
+def format_voice(voice: str) -> str:
+    if not voice:
+        return ""
+    return "+".join(f"{v}." for v in voice.split("+")) + " Stimme"
+
+
+def build_output_name(title: str, instrument: str, voice: str = "") -> str:
     parts = [
         _sanitize_component(title, default="Unbekanntes Werk"),
         _sanitize_component(instrument, default="Unbekannt"),
-        _sanitize_component(voice, default="Unbekannt"),
     ]
+    if voice:
+        parts.append(_sanitize_component(format_voice(voice), default=""))
     return " - ".join(part for part in parts if part)
 
 
 def _sanitize_component(value: str, default: str) -> str:
-    cleaned = re.sub(r"[^\wÄÖÜäöüß\- .]+", "", value).strip()
+    cleaned = re.sub(r"[^\wÄÖÜäöüß\-+ .]+", "", value or "").strip(" .")
     return cleaned or default
 
 
-def export_page_as_pdf(document, page_number: int, output_path: str | Path) -> None:
+def register_instrument(name: str) -> None:
+    """Ergänzt den Katalog um ein eigenes Instrument (Eingabe in der Oberfläche)."""
+    name = name.strip()
+    if fold(name) and fold(name) not in {alias for alias, _ in instruments.ALIASES}:
+        instruments.ALIASES.append((fold(name), name))
+
+
+# --- Seiten lesen ------------------------------------------------------------
+
+
+def _embedded_words(page, top: float, bottom: float) -> List[OcrWord]:
+    """Wörter aus einer eingebetteten Textebene (digitale PDFs) – schneller und genauer als OCR."""
+    rect = page.rect
+    y_min, y_max = rect.y0 + rect.height * top, rect.y0 + rect.height * bottom
+    return [
+        OcrWord(w[4], w[0], w[1], w[2], w[3], 100.0)
+        for w in page.get_text("words")
+        if w[4].strip() and y_min <= (w[1] + w[3]) / 2 <= y_max
+    ]
+
+
+def _scan_regions(
+    document, indices: List[int], top: float, bottom: float, use_ocr: bool, on_progress: Callable[[int], None]
+) -> Dict[int, HeaderInfo]:
+    """Analysiert einen Seitenstreifen für viele Seiten; OCR läuft parallel in Threads."""
+    results: Dict[int, HeaderInfo] = {}
+    pending: List[int] = []
+    for index in indices:
+        words = _embedded_words(document[index], top, bottom)
+        info = analyze_words(words) if words else None
+        if info is not None and (info.label or info.is_roster):
+            results[index] = info
+        elif use_ocr:
+            pending.append(index)
+            continue
+        else:
+            results[index] = info or HeaderInfo(phrases=[])
+        on_progress(1)
+
+    batch_size = OCR_WORKERS * 2  # begrenzt die Zahl gleichzeitig gerenderter Bilder im Speicher
+    with ThreadPoolExecutor(max_workers=OCR_WORKERS) as pool:
+        for start in range(0, len(pending), batch_size):
+            batch = pending[start : start + batch_size]
+            images = [render_region(document[i], top, bottom) for i in batch]  # PyMuPDF nicht parallel nutzen
+            for index, words in zip(batch, pool.map(ocr_words, images)):
+                results[index] = analyze_words(words)
+            on_progress(len(batch))
+    return results
+
+
+def _progress_counter(progress: Optional[ProgressCallback], total: int, message: str) -> Callable[[int], None]:
+    done = 0
+
+    def step(n: int) -> None:
+        nonlocal done
+        done += n
+        if progress:
+            progress(done, total, message)
+
+    return step
+
+
+def scan_document(document, page_limit: int | None = None, use_ocr: bool = True,
+                  progress: Optional[ProgressCallback] = None) -> List[PageScan]:
+    count = len(document) if page_limit is None else min(page_limit, len(document))
+    indices = list(range(count))
+
+    # 1. Kopfbereich aller Seiten lesen.
+    headers = _scan_regions(
+        document, indices, 0.0, HEADER_FRACTION, use_ocr, _progress_counter(progress, count, "Kopfbereiche")
+    )
+    scans = [PageScan(headers[i]) for i in indices]
+
+    # 2. Seiten ohne Stimme im Kopf komplett lesen (Bezeichnung mittig/unten, Besetzungsliste).
+    missing = [i for i in indices if not scans[i].header.label and not scans[i].header.is_roster]
+    if missing:
+        fulls = _scan_regions(
+            document, missing, 0.0, 1.0, use_ocr, _progress_counter(progress, len(missing), "Ganze Seiten")
+        )
+        for i in missing:
+            scans[i].full = fulls[i]
+    return scans
+
+
+# --- Seiten zu Stimmen zusammensetzen -----------------------------------------
+
+
+def document_title(scans: Sequence[PageScan], fallback: str) -> str:
+    """Mehrheitsentscheid über alle Seiten – einzelne OCR-Ausreißer fallen so heraus."""
+    titles = [s.title for s in scans if len(fold(s.title)) >= 3]
+    if not titles:
+        return fallback
+    winner = Counter(fold(t) for t in titles).most_common(1)[0][0]
+    return Counter(t for t in titles if fold(t) == winner).most_common(1)[0][0]
+
+
+def _similar(a: str, b: str) -> bool:
+    return bool(a and b) and SequenceMatcher(None, fold(a), fold(b)).ratio() >= 0.7
+
+
+def build_parts(scans: Sequence[PageScan], title: str) -> Tuple[List[PageAnalysis], List[Part]]:
+    analyses: List[PageAnalysis] = []
+    parts: List[Part] = []
+    seen: Counter = Counter()
+    current: Optional[Part] = None
+    current_analysis: Optional[PageAnalysis] = None
+
+    for index, scan in enumerate(scans):
+        page_number = index + 1
+        label = scan.label
+        folder: Optional[str] = None
+
+        if scan.is_roster:
+            analysis = PageAnalysis(page_number, title, "Besetzungsliste", "", "", scan.raw_text, 1.0, "besetzung")
+        elif label:
+            confidence = label.score if scan.source == "kopf" else label.score * 0.9
+            analysis = PageAnalysis(
+                page_number, title, label.display_instrument, label.voice, "", scan.raw_text,
+                round(confidence, 2), scan.source, composer=scan.composer,
+            )
+            folder = label.instrument
+        elif current and current_analysis and current_analysis.source != "besetzung" and not _similar(scan.title, title):
+            # Weder Stimme noch Stücktitel: zweite/dritte Seite der vorherigen Stimme.
+            current.pages.append(index)
+            analyses.append(PageAnalysis(
+                page_number, title, current_analysis.instrument, current_analysis.voice, current.name,
+                scan.raw_text, 0.6, "folgeseite", current_analysis.copy_number, scan.composer,
+            ))
+            continue
+        else:
+            analysis = PageAnalysis(page_number, title, "Unbekannt", "", "", scan.raw_text, 0.0, "unbekannt")
+
+        name = build_output_name(title, analysis.instrument, analysis.voice)
+        if analysis.source == "unbekannt":
+            name = f"{name} - Seite {page_number}"
+        seen[name] += 1
+        analysis.copy_number = seen[name]
+        if analysis.copy_number > 1:
+            name = f"{name} ({analysis.copy_number})"
+        analysis.output_name = name
+
+        current, current_analysis = Part(name, [index], folder, analysis.copy_number), analysis
+        parts.append(current)
+        analyses.append(analysis)
+    return analyses, parts
+
+
+# --- Export ------------------------------------------------------------------
+
+
+def export_pages_as_pdf(document, page_indices: Sequence[int], output_path: str | Path) -> None:
     import fitz  # type: ignore
 
     new_document = fitz.open()
-    new_document.insert_pdf(document, from_page=page_number - 1, to_page=page_number - 1)
+    for index in page_indices:
+        new_document.insert_pdf(document, from_page=index, to_page=index)
     new_document.save(output_path)
     new_document.close()
 
@@ -300,8 +263,27 @@ def export_page_as_pdf(document, page_number: int, output_path: str | Path) -> N
 def export_page_as_png(page, output_path: str | Path) -> None:
     import fitz  # type: ignore
 
-    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-    pixmap.save(output_path)
+    page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False).save(output_path)
+
+
+def export_parts(document, parts: Sequence[Part], root: Path, export_format: str = "pdf",
+                 group_by_instrument: bool = False, skip_copies: bool = False) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    extension = "png" if str(export_format).lower() == "png" else "pdf"
+    for part in parts:
+        if skip_copies and part.copy_number > 1:
+            continue
+        folder = root / _sanitize_component(part.folder, part.folder) if group_by_instrument and part.folder else root
+        folder.mkdir(parents=True, exist_ok=True)
+        if extension == "pdf":
+            export_pages_as_pdf(document, part.pages, folder / f"{part.name}.pdf")
+        else:
+            for k, index in enumerate(part.pages, start=1):
+                suffix = f" - Seite {k}" if len(part.pages) > 1 else ""
+                export_page_as_png(document[index], folder / f"{part.name}{suffix}.png")
+
+
+# --- Hauptablauf -------------------------------------------------------------
 
 
 def extract_from_pdf(
@@ -312,41 +294,23 @@ def extract_from_pdf(
     export_format: str = "pdf",
     custom_instruments: Sequence[str] | None = None,
     group_by_instrument: bool = False,
+    skip_copies: bool = False,
+    progress: Optional[ProgressCallback] = None,
 ) -> List[PageAnalysis]:
     try:
         import fitz  # type: ignore
     except ImportError as exc:  # pragma: no cover - depends on runtime environment
         raise RuntimeError("PyMuPDF is required to extract PDF text. Install it via requirements.txt.") from exc
 
+    for name in custom_instruments or []:
+        register_instrument(name)
+
     document = fitz.open(pdf_path)
-    extractor = RuleBasedExtractor(custom_instruments=custom_instruments)
-    default_title = Path(pdf_path).stem
-    analyses: List[PageAnalysis] = []
-    export_root = Path(export_dir) if export_dir else None
-    if export_root is not None:
-        export_root.mkdir(parents=True, exist_ok=True)
-
-    for index, page in enumerate(document, start=1):
-        if page_limit is not None and index > page_limit:
-            break
-        text = page.get_text("text") or ""
-        if ocr_if_empty and not text.strip():
-            text = ocr_page(page)
-        analysis = extractor.analyze_text(text, page_number=index, default_title=default_title)
-        analyses.append(analysis)
-
-        if export_root is not None:
-            extension = "png" if str(export_format).lower() == "png" else "pdf"
-            export_folder = export_root
-            if group_by_instrument and analysis.instrument and analysis.instrument != "Unbekannt":
-                instrument_folder = _sanitize_component(analysis.instrument, default=analysis.instrument)
-                export_folder = export_root / instrument_folder
-                export_folder.mkdir(parents=True, exist_ok=True)
-            export_path = export_folder / f"{analysis.output_name}.{extension}"
-            if extension == "png":
-                export_page_as_png(page, export_path)
-            else:
-                export_page_as_pdf(document, index, export_path)
-
-    document.close()
-    return analyses
+    try:
+        scans = scan_document(document, page_limit, ocr_if_empty, progress)
+        analyses, parts = build_parts(scans, document_title(scans, fallback=Path(pdf_path).stem))
+        if export_dir is not None:
+            export_parts(document, parts, Path(export_dir), export_format, group_by_instrument, skip_copies)
+        return analyses
+    finally:
+        document.close()

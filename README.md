@@ -1,13 +1,18 @@
 # PDF Notes
 
-Eine Desktop-App, die einzelne Seiten aus einem PDF mit Musiknoten analysiert und nach einem einfachen Schema benennen kann.
+Eine Desktop-App, die eingescannte Notensätze in einzelne Stimmen zerlegt und jede Stimme nach dem Schema
+`Titel - Instrument in Stimmung - n. Stimme` exportiert, z. B. `Mein Heimatland - Klarinette in B - 2. Stimme.pdf`.
 
-## Aktueller Stand
+## Einrichtung
 
-- Basisprojekt für die Desktop-App angelegt
-- Regelbasierte Erkennung für Titel, Instrument und Stimme
-- einfacher Tkinter-Startpunkt für lokale Nutzung
-- erste Tests für die Kernlogik
+```bash
+pip install -r requirements.txt
+python -m pdf_notes.setup_ocr      # lädt das deutsche Tesseract-Modell nach ./tessdata
+```
+
+Voraussetzung ist die Tesseract-Binärdatei (Windows: `C:\Program Files\Tesseract-OCR\`). Die Sprachmodelle
+liegen projektlokal in `tessdata/`, dafür sind keine Admin-Rechte nötig. Ohne deutsches Modell zeigt die App
+eine Warnung an, und Umlaute („Flöte", „Flügelhorn") werden deutlich schlechter erkannt.
 
 ## Starten
 
@@ -15,23 +20,37 @@ Eine Desktop-App, die einzelne Seiten aus einem PDF mit Musiknoten analysiert un
 python -m pdf_notes
 ```
 
+## Wie die Erkennung funktioniert
+
+1. **Nur der Kopfbereich** (obere 22 % der Seite) wird per OCR gelesen, inklusive der Position jedes Worts.
+   Notenzeilen erzeugen so keinen Text-Müll. PDFs mit eingebettetem Text brauchen keine OCR.
+2. **Wörter werden zu Phrasen gruppiert** (gleiche Höhe, kleiner Abstand). „Klarinette in Bb 1",
+   „Abendrot" und „von Milo Srajber" bleiben dadurch getrennt, auch wenn sie auf einer Zeile stehen.
+3. **Instrumentenkatalog mit unscharfem Abgleich** ([instruments.py](pdf_notes/instruments.py)):
+   OCR-Fehler wie „Fliigelhorn" oder „T rompete" werden toleriert. Stimme (`1.`, `2`, `1. u. 2.`) und
+   Stimmung (`in Bb`, `/ B`, `Bb-`, eigene Zeile) werden getrennt erkannt und vereinheitlicht (Bb → B, Eb → Es).
+4. **Fallback auf die ganze Seite**, wenn im Kopf keine Stimme steht (Bezeichnung mittig/unten,
+   Besetzungsliste).
+5. **Seiten zu Stimmen zusammensetzen:** Der Stücktitel wird per Mehrheitsentscheid über alle Seiten
+   bestimmt. Eine Seite ohne Stimme und ohne Titel gilt als Folgeseite der vorherigen Stimme und wird an
+   deren PDF angehängt. Weitere Exemplare derselben Stimme werden nummeriert („(2)") oder auf Wunsch
+   übersprungen.
+
+Jede Seite bekommt einen Sicherheitswert. Seiten unter 85 % sind in der Ausgabe mit ⚠ markiert.
+
+Eigene Instrumente lassen sich in der Oberfläche ergänzen oder dauerhaft in `CATALOG` eintragen.
+
 ## Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## OCR-Hinweis
-
-Die App unterstützt Text-Extraktion aus Bild-PDFs. Wenn die PDF keinen eingebetteten Text enthält, verwendet sie OCR.
-
-Empfohlen:
-- Installiere `paddleocr` für vollständige OCR-Unterstützung ohne Tesseract
-- Alternativ installiere die Tesseract-Binärdatei und setze sie in den PATH
+`tests/fixtures/header_words.json` enthält die echten OCR-Ergebnisse der Kopfbereiche aus den beiden
+Beispiel-PDFs (131 Seiten). Jede Regeländerung wird gegen diese Daten geprüft.
 
 ## Nächste Schritte
 
-1. OCR-Integration für echte Text-Erkennung aus Musiknoten
-2. bessere Layout-Heuristiken für Kopfzeilen und Randtexte
-3. Review-UI für Korrekturen
-4. Export in einzelne Dateien mit konsistentem Dateinamen
+1. Review-Ansicht: Kopf-Ausschnitt und Vorschlag pro Seite anzeigen, vor dem Export korrigieren
+2. Korrekturen als Testdaten speichern (wachsender Prüfdatensatz)
+3. Optional: lokales Vision-Modell (Ollama) nur für Seiten unter der Sicherheitsschwelle
