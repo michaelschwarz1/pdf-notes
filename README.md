@@ -116,7 +116,30 @@ Sprachmodelle. Nutzer müssen nichts installieren. Der Exportordner liegt standa
 
 Das Skript legt eine eigene Build-Umgebung (`.venv-build`) an und übernimmt aus der Tesseract-Installation
 nur die DLLs, die `tesseract.exe` tatsächlich lädt. Danach testet es die fertige `.exe` mit leerem `PATH`
-an einem Beispiel-PDF aus `example-files/`. Voraussetzung auf dem Build-Rechner: Python und Tesseract.
+an einem Beispiel-PDF aus `example-files/` (fehlt der Ordner, erzeugt es selbst eine kleine Test-Stimme).
+Voraussetzung auf dem Build-Rechner: Python, Git und Tesseract.
+
+Neben der `.exe` legt es in `dist/` ab:
+
+- `pdf-notes-<version>-quellcode.zip`: der Quellcode genau des gebauten Commits (`git archive`)
+- `THIRD-PARTY-LICENSES.txt`: Lizenztexte aller Pakete in der `.exe` und von Tesseract. Die Datei steckt
+  auch in der `.exe` und erscheint dort unter „Über“ → „Lizenz anzeigen …“.
+
+### Release veröffentlichen
+
+Die Versionsnummer steht in [pdf_notes/version.py](pdf_notes/version.py). Für ein Release dort erhöhen,
+committen und einen passenden Tag pushen:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Der Workflow [release.yml](.github/workflows/release.yml) baut dann auf GitHub (Windows): Tests, `.exe` mit
+Selbsttest, Quellcode-Archiv, Fremdlizenzen. Er legt ein GitHub-Release mit `PDF-Notes-<version>.exe`, dem
+Quellcode, `LICENSE.txt`, `THIRD-PARTY-LICENSES.txt` und Prüfsummen an. Passt der Tag nicht zur Version in
+`version.py`, bricht er ab. Unter Actions → „Release“ → „Run workflow“ lässt er sich auch ohne Tag starten;
+dann entsteht kein Release, die Dateien liegen nur als Artefakt am Lauf.
 
 Lizenzhinweis: siehe [Lizenz](#lizenz). Die `.exe` enthält außerdem Tesseract (Apache 2.0) und
 `pillow-heif` für HEIC-Fotos; dessen Wheels bringen den Encoder x265 (GPL-2.0) mit.

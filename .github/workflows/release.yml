@@ -1,0 +1,81 @@
+# Baut PDF-Notes.exe und veröffentlicht sie mit Quellcode-Archiv und Fremdlizenzen.
+#
+# Release:  Version in pdf_notes/version.py erhöhen, committen, Tag setzen und pushen:
+#             git tag v1.0.0 && git push origin v1.0.0
+# Ohne Tag (Actions → „Release“ → „Run workflow“) wird nur gebaut; die Dateien liegen dann als Artefakt am Lauf.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # Release anlegen und Dateien hochladen
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Version bestimmen und mit dem Tag abgleichen
+        id: version
+        shell: bash
+        run: |
+          version=$(python -c "from pdf_notes.version import __version__; print(__version__)")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME passt nicht zu pdf_notes/version.py ($version)"
+            exit 1
+          fi
+
+      - name: Tesseract installieren
+        run: choco install tesseract --no-progress -y
+
+      - name: Tests
+        run: |
+          python -m pip install -q -r requirements.txt pytest
+          python -m pytest -q
+
+      - name: .exe bauen (mit Selbsttest, Quellcode-Archiv und Fremdlizenzen)
+        run: python build_exe.py
+
+      - name: Dateien für das Release benennen
+        shell: bash
+        run: |
+          v=${{ steps.version.outputs.version }}
+          mkdir release
+          cp dist/PDF-Notes.exe "release/PDF-Notes-$v.exe"
+          cp "dist/pdf-notes-$v-quellcode.zip" release/
+          cp dist/THIRD-PARTY-LICENSES.txt release/
+          cp LICENSE release/LICENSE.txt
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          ls -l release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdf-notes-${{ steps.version.outputs.version }}
+          path: release/
+
+      - name: GitHub-Release anlegen
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.version.outputs.version }}
+          cat > notes.md <<NOTES
+          **Capellio Extract $v** für Windows: \`PDF-Notes-$v.exe\` herunterladen und starten, keine Installation nötig.
+
+          Freie Software unter der GNU Affero General Public License v3 oder später (AGPL-3.0-or-later).
+          Der Quellcode genau dieser Version liegt als \`pdf-notes-$v-quellcode.zip\` bei.
+          Wer die .exe weitergibt, gibt den Quellcode mit. Die Lizenzen der enthaltenen Fremdkomponenten
+          stehen in \`THIRD-PARTY-LICENSES.txt\`.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" release/* --title "Capellio Extract $v" --notes-file notes.md

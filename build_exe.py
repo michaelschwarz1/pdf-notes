@@ -2,6 +2,12 @@
 
 Aufruf (Windows):  python build_exe.py
 
+Neben der .exe entstehen in ``dist/`` (für die AGPL: wer die .exe weitergibt, gibt den Quellcode mit):
+
+- ``pdf-notes-<version>-quellcode.zip``: der Quellcode genau des gebauten Commits (``git archive``)
+- ``THIRD-PARTY-LICENSES.txt``: Lizenztexte aller Python-Pakete in der .exe und von Tesseract;
+  liegt auch in der .exe und erscheint dort unter „Über“ → „Lizenz anzeigen …“
+
 Voraussetzung nur auf dem Build-Rechner: Python 3.10+ und eine Tesseract-Installation
 (C:\\Program Files\\Tesseract-OCR). Die Nutzer der .exe brauchen nichts davon.
 Das Skript legt eine eigene Build-Umgebung (.venv-build) an, damit keine fremden
@@ -36,7 +42,8 @@ def ensure_build_venv() -> None:
         venv.create(VENV, with_pip=True)
     subprocess.check_call([str(VENV_PYTHON), "-m", "pip", "install", "-q", "--upgrade", "pip"])
     subprocess.check_call(
-        [str(VENV_PYTHON), "-m", "pip", "install", "-q", "-r", str(ROOT / "requirements.txt"), "pyinstaller"]
+        [str(VENV_PYTHON), "-m", "pip", "install", "-q", "-r", str(ROOT / "requirements.txt"), "pyinstaller",
+         "pip-licenses"]
     )
     sys.exit(subprocess.call([str(VENV_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]]))
 
@@ -101,6 +108,46 @@ def prepare_vendor(tesseract: Path) -> None:
         shutil.copy2(PROJECT_TESSDATA / f"{lang}.traineddata", VENDOR / "tessdata")
 
 
+# Nur zum Bauen gebraucht, nicht in der .exe. PyInstaller selbst bleibt in der Liste: sein Startprogramm
+# (Bootloader, GPL-2.0 mit Ausnahme) steckt in der .exe.
+LICENSE_TOOLS = ("pip-licenses", "prettytable", "wcwidth", "tomli", "pip", "setuptools", "wheel",
+                 "pefile", "altgraph", "pywin32-ctypes", "pyinstaller-hooks-contrib")
+
+
+def write_third_party_licenses() -> Path:
+    """Lizenztexte aller Pakete der Build-Umgebung (ohne reine Build-Werkzeuge) und von Tesseract."""
+    target = VENDOR / "THIRD-PARTY-LICENSES.txt"
+    result = subprocess.run(
+        [str(VENV_PYTHON), "-m", "piplicenses", "--from=mixed", "--with-urls", "--with-license-file",
+         "--no-license-path", "--format=plain-vertical", "--ignore-packages", *LICENSE_TOOLS],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},  # Windows gibt sonst cp1252 aus
+    )
+    parts = [result.stdout.strip()]
+    tesseract_license = VENDOR / "tesseract" / "TESSERACT-LICENSE.txt"
+    if tesseract_license.exists():
+        parts.append("tesseract\nApache-2.0\nhttps://github.com/tesseract-ocr/tesseract\n"
+                     + tesseract_license.read_text(encoding="utf-8", errors="replace"))
+    parts.append("tessdata_best (deu, eng)\nApache-2.0\nhttps://github.com/tesseract-ocr/tessdata_best")
+    target.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    shutil.copy2(target, DIST / target.name)
+    print(f"Fremdlizenzen: {target.stat().st_size / 1e3:.0f} kB")
+    return target
+
+
+def source_archive(version: str) -> Path:
+    """Quellcode des aktuellen Commits als ZIP (AGPL: gehört zu jeder weitergegebenen .exe)."""
+    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                           capture_output=True, text=True, check=True).stdout.strip()
+    if dirty:
+        print("Warnung: Es gibt nicht committete Änderungen; das Archiv enthält nur den letzten Commit.")
+    target = DIST / f"pdf-notes-{version}-quellcode.zip"
+    subprocess.check_call(["git", "archive", "--format=zip", f"--prefix=pdf-notes-{version}/",
+                           "-o", str(target), "HEAD"], cwd=ROOT)
+    print(f"Quellcode: {target.name} ({target.stat().st_size / 1e3:.0f} kB)")
+    return target
+
+
 def check_vendor_isolated() -> None:
     """Startet das eingesammelte Tesseract ohne Zugriff auf die Installation (leerer PATH)."""
     env = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "PATH": os.environ["SYSTEMROOT"] + r"\System32",
@@ -126,12 +173,24 @@ def run_pyinstaller() -> Path:
     return DIST / f"{EXE_NAME}.exe"
 
 
+def make_sample_pdf(path: Path) -> Path:
+    """Kleine Stimme mit eingebettetem Text, falls kein Beispiel in example-files/ liegt (z. B. im CI)."""
+    import fitz
+
+    with fitz.open() as document:
+        for number in (1, 2):
+            page = document.new_page(width=595, height=842)
+            page.insert_text((60, 60), "Testmarsch", fontsize=18)
+            page.insert_text((60, 90), "1. Trompete in B", fontsize=12)
+            page.insert_text((450, 90), "Komponist", fontsize=10)
+            page.insert_text((280, 800), str(number), fontsize=10)
+        document.save(path)
+    return path
+
+
 def selftest(exe: Path) -> None:
-    sample = next((ROOT / "example-files").glob("*.pdf"), None)
-    if sample is None:
-        print("Kein Beispiel-PDF in example-files/, Selbsttest übersprungen.")
-        return
     with tempfile.TemporaryDirectory() as tmp:
+        sample = next((ROOT / "example-files").glob("*.pdf"), None) or make_sample_pdf(Path(tmp) / "Testmarsch.pdf")
         log = Path(tmp) / "selftest.log"
         # Leerer PATH: Die .exe darf weder Python noch die Tesseract-Installation finden.
         env = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "PATH": os.environ["SYSTEMROOT"] + r"\System32",
@@ -148,12 +207,17 @@ def selftest(exe: Path) -> None:
 def main() -> None:
     ensure_build_venv()
     sys.path.insert(0, str(ROOT))
+    from pdf_notes.version import __version__
+
     tesseract = find_tesseract()
     prepare_vendor(tesseract)
     check_vendor_isolated()
+    DIST.mkdir(exist_ok=True)
+    write_third_party_licenses()
     exe = run_pyinstaller()
-    print(f"\nFertig: {exe} ({exe.stat().st_size / 1e6:.0f} MB)")
+    print(f"\nFertig: {exe} ({exe.stat().st_size / 1e6:.0f} MB), Version {__version__}")
     selftest(exe)
+    source_archive(__version__)
 
 
 if __name__ == "__main__":

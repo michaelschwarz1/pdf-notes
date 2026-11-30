@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import design, dnd, instruments, lizenz
+from .version import __version__
 from .cache import OcrCache
 from .core import DocumentResult, analyze_source, register_instrument
 from .memory import CorrectionMemory
@@ -540,8 +541,12 @@ class PdfNotesApp:
         text.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         text.pack(side="left", fill="both", expand=True)
-        text.insert("1.0", "\n\n".join([lizenz.hinweistext(), "Quellcode: " + lizenz.quelltext(),
-                                          lizenz.fremdkomponenten_text(), "─" * 60, lizenz.lizenztext()]))
+        parts = [f"{APP_TITLE} {__version__}", lizenz.hinweistext(), "Quellcode: " + lizenz.quelltext(),
+                 lizenz.fremdkomponenten_text(), "─" * 60, lizenz.lizenztext()]
+        third = lizenz.fremdlizenzen()
+        if third:
+            parts += ["─" * 60, "Lizenztexte der enthaltenen Fremdkomponenten", third]
+        text.insert("1.0", "\n\n".join(parts))
         text.configure(state="disabled")  # lesbar und markierbar, aber nicht änderbar
         window.bind("<Escape>", lambda _e: window.destroy())
         self.license_text = text
@@ -557,7 +562,8 @@ class PdfNotesApp:
         box.pack()
         ttk.Label(box, image=design.image("logo-hell")).pack(anchor="w")
         ttk.Label(box, text=APP_TITLE, font=design.FONTS["heading"]).pack(anchor="w", pady=(14, 0))
-        ttk.Label(box, text="Teil von Capellio", style="Muted.TLabel").pack(anchor="w", pady=(2, 10))
+        ttk.Label(box, text=f"Version {__version__}  ·  Teil von Capellio", style="Muted.TLabel").pack(
+            anchor="w", pady=(2, 10))
         ttk.Label(box, text="Findet Stimmen in gescannten Noten, benennt sie und exportiert sie\n"
                             "als Einzelstimmen, Mappen und Musikerordner.", justify="left").pack(anchor="w")
         ttk.Label(box, text=self._ocr_info(), style="Small.TLabel").pack(anchor="w", pady=(12, 0))

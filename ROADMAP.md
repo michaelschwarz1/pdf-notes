@@ -64,7 +64,7 @@ Offen: Ob forScore/MobileSheets die Metadaten-Felder genau so übernehmen, ist n
 
 | Funktion | Nutzen | Aufwand |
 |---|---|---|
-| **Automatischer Build** | GitHub Actions baut die `.exe` bei jedem Release; Quellcode-Angebot für die AGPL gleich mit erledigt | S |
+| **Automatischer Build** ✅ | GitHub Actions baut bei jedem Tag `v*` die `.exe` und legt ein Release mit Quellcode-Archiv, Fremdlizenzen und Prüfsummen an; Version in `pdf_notes/version.py`, auch im Dialog „Über“ | S |
 | **Versionsnummer und Update-Hinweis** | App zeigt an, wenn es eine neue Version gibt | S |
 | **Code-Signatur** | Keine SmartScreen-Warnung mehr (Zertifikat ca. 100–300 €/Jahr) | S |
 | **Ordner überwachen** | Neue PDFs in einem OneDrive-Ordner automatisch verarbeiten | M |

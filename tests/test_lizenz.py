@@ -40,5 +40,41 @@ class LizenzTests(unittest.TestCase):
         self.assertIn('os.path.join(ROOT, "LICENSE")', spec)
 
 
+class ReleaseTests(unittest.TestCase):
+    def test_version_ist_semver_und_im_paket(self):
+        import pdf_notes
+        from pdf_notes.version import __version__
+
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(pdf_notes.__version__, __version__)
+
+    def test_fremdlizenzen_aus_dem_bundle(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(lizenz.fremdlizenzen())  # ohne Bundle (Entwicklung): nichts
+            (Path(tmp) / "THIRD-PARTY-LICENSES.txt").write_text("PyMuPDF: AGPL", encoding="utf-8")
+            with mock.patch.object(lizenz.sys, "_MEIPASS", tmp, create=True):
+                self.assertEqual(lizenz.fremdlizenzen(), "PyMuPDF: AGPL")
+
+    def test_beispiel_pdf_fuer_den_selbsttest_wird_erkannt(self):
+        import tempfile
+
+        import build_exe
+        from pdf_notes.core import extract_from_pdf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = build_exe.make_sample_pdf(Path(tmp) / "Testmarsch.pdf")
+            analyses = extract_from_pdf(str(pdf), export_dir=str(Path(tmp) / "out"))
+        self.assertTrue(analyses)
+        self.assertIn("Trompete", analyses[0].output_name)
+
+    def test_workflow_gleicht_tag_und_version_ab(self):
+        workflow = (Path(__file__).parent.parent / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("pdf_notes.version", workflow)
+        self.assertIn("quellcode.zip", workflow)
+        self.assertIn("THIRD-PARTY-LICENSES.txt", workflow)
+
+
 if __name__ == "__main__":
     unittest.main()

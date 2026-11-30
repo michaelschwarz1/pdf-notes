@@ -46,6 +46,24 @@ def lizenzdatei() -> Optional[Path]:
     return next((p for p in kandidaten if p.is_file()), None)
 
 
+def _gebuendelt(name: str) -> Optional[Path]:
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle and (Path(bundle) / name).is_file():
+        return Path(bundle) / name
+    return None
+
+
+def fremdlizenzen() -> Optional[str]:
+    """Volltexte der Fremdlizenzen, die der Build in die .exe legt (``THIRD-PARTY-LICENSES.txt``); sonst ``None``."""
+    datei = _gebuendelt("THIRD-PARTY-LICENSES.txt")
+    if datei is None:
+        return None
+    try:
+        return datei.read_text(encoding="utf-8")
+    except OSError:  # pragma: no cover
+        return None
+
+
 def lizenztext() -> str:
     """Volltext der Lizenz; fehlt die Datei, ein Verweis auf die Adresse des Quellcodes."""
     datei = lizenzdatei()

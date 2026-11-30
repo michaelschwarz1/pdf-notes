@@ -45,6 +45,8 @@ a = Analysis(  # noqa: F821
         (os.path.join(ROOT, "pdf_notes", "assets"), os.path.join("pdf_notes", "assets")),  # Schriften, Logo
         (os.path.join(ROOT, "LICENSE"), "."),  # AGPL-Text, angezeigt unter „Über“ → „Lizenz“
         *tkdnd_datas(),
+        *([(os.path.join(VENDOR, "THIRD-PARTY-LICENSES.txt"), ".")]  # vom Build erzeugt (pip-licenses)
+          if os.path.exists(os.path.join(VENDOR, "THIRD-PARTY-LICENSES.txt")) else []),
     ],
     hiddenimports=["tkinterdnd2"],
     excludes=EXCLUDED_MODULES,
