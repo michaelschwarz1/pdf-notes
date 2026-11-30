@@ -51,6 +51,8 @@ class Settings:
     band: List[dict] = field(default_factory=list)  # Besetzung: je Zeile Name, Instrument, Stimmung, Stimme …
     # Erkennung (Phase 4)
     full_pages: bool = False  # ganze Seiten lesen: findet auch Stimmen untereinander
+    # Darstellung: "system" (wie Windows) | "light" | "dark"
+    theme: str = "system"
 
 
 def settings_path() -> Path:

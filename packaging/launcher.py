@@ -26,11 +26,17 @@ def selftest(pdf: str, export_dir: str, log_path: str) -> int:
 
             import pdf_notes.gui  # noqa: F401
 
-            root = tk.Tk()
+            from pdf_notes import dnd
+
+            root = dnd.create_root()
             root.withdraw()
             ImageTk.PhotoImage(Image.new("RGB", (4, 4)), master=root)
+            if not dnd.supported(root):
+                raise RuntimeError("Drag & Drop (tkdnd aus tkinterdnd2) fehlt im Paket")
+            root.drop_target_register(dnd.DND_FILES)
             root.destroy()
             log.write("gui: ok\n")
+            log.write("dnd: ok\n")
 
             from pdf_notes.sources import HEIC_SUPPORTED
 

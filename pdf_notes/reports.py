@@ -108,9 +108,10 @@ def write_overview(results: Sequence["DocumentResult"], path: Path, naming: Opti
                    exported: Sequence["ExportedPart"] = ()) -> None:
     """Eine Zeile pro Stimme aller Stücke: Was gibt es, wo kommt es her, wo liegt die Datei?"""
     naming = naming or Naming()
-    files: Dict[int, str] = {
-        id(e.part): ", ".join(str(p.relative_to(path.parent)) if p.is_relative_to(path.parent) else str(p)
-                              for p in e.paths)
+    # Stabiler Schlüssel (Stück, Seiten der Stimme): ``assemble()`` liefert jedes Mal neue Part-Objekte.
+    files: Dict[tuple, str] = {
+        (id(e.result) if e.result is not None else e.title, tuple(e.part.pages)):
+            ", ".join(str(p.relative_to(path.parent)) if p.is_relative_to(path.parent) else str(p) for p in e.paths)
         for e in exported
     }
     rows = []
@@ -131,7 +132,7 @@ def write_overview(results: Sequence["DocumentResult"], path: Path, naming: Opti
                 ", ".join(result.scans[i].page_label for i in part.pages),
                 result.name,
                 "ja" if first is not None and first.needs_review else "",
-                files.get(id(part), ""),
+                files.get((id(result), tuple(part.pages)), files.get((result.title, tuple(part.pages)), "")),
             ])
     _write_csv(path, ["Stück", "Komponist", "Stimme", "Stimmung", "Nr.", "Kopie", "Seiten", "Seiten im Original",
                       "Quelle", "Prüfen", "Datei"], rows)

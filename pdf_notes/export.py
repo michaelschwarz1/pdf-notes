@@ -17,6 +17,7 @@ from .sources import open_document
 
 if TYPE_CHECKING:  # pragma: no cover
     from .core import DocumentResult, PageScan, Part
+    from .program import Musician
 
 TABLET_DPI = 200  # für Schwarzweiß auf Tablets scharf genug, ein Drittel weniger Pixel als 300 dpi
 EXPORT_WORKERS = max(1, min(8, (os.cpu_count() or 2) - 1))  # Threads für die Tablet-Aufbereitung
@@ -31,6 +32,18 @@ class ExportOptions:
     naming: Naming = field(default_factory=Naming)
     metadata: bool = True  # Titel, Komponist, Instrument in die PDF schreiben
     optimize: bool = False  # für Tablets: Schwarzweiß, Licht ausgleichen, Ränder zuschneiden
+    # Was exportiert wird (für plan_export/execute_plan):
+    parts: bool = True  # Einzelstimmen
+    reports: bool = False  # Übersicht.csv (+ Vollständigkeit.csv, falls Besetzungslisten vorhanden)
+    books: bool = False  # eine Mappe pro Stimme des Programms
+    program_name: str = ""  # leer = "Programm"
+    musicians: List["Musician"] = field(default_factory=list)  # Besetzung (für Musikerordner und "fehlt")
+    musician_folders: bool = False  # Ordner pro Musiker (nur mit Besetzung)
+    musician_books: bool = False  # persönliche Mappe im Musikerordner
+
+    @property
+    def program(self) -> str:
+        return self.program_name.strip() or "Programm"
 
 
 @dataclass
@@ -40,6 +53,7 @@ class ExportedPart:
     title: str
     part: "Part"
     paths: List[Path]
+    result: Optional["DocumentResult"] = None  # Stück der Stimme (Schlüssel für die Übersicht)
 
 
 # --- Seiten rendern -----------------------------------------------------------
@@ -220,23 +234,64 @@ def unique_path(path: Path, used: set) -> Path:
     return candidate
 
 
-def part_metadata(title: str, composer: str, part: "Part", naming: Naming) -> dict:
-    """Felder, die Notenapps (forScore, MobileSheets) und Dateimanager anzeigen."""
+def part_subject(part: "Part", naming: Naming) -> str:
+    """Anzeigetext einer Stimme, z. B. "Flöte in C – 1. Stimme" (auch Betreff der PDF)."""
     if part.label is not None:
         instrument = instrument_text(part.label, naming)
         voice = voice_text(part.label.voice, naming)
-        subject = f"{instrument} – {voice}" if voice else instrument
+        return f"{instrument} – {voice}" if voice else instrument
+    return "Besetzungsliste" if part.kind == "roster" else "Unbekannte Stimme"
+
+
+def part_metadata(title: str, composer: str, part: "Part", naming: Naming) -> dict:
+    """Felder, die Notenapps (forScore, MobileSheets) und Dateimanager anzeigen."""
+    if part.label is not None:
+        voice = voice_text(part.label.voice, naming)
         keywords = [instrument_name(part.label.instrument, naming), part.label.tuning, voice]
     else:
-        subject = "Besetzungsliste" if part.kind == "roster" else "Unbekannte Stimme"
         keywords = []
     return {
         "title": title,
         "author": composer,
-        "subject": subject,
+        "subject": part_subject(part, naming),
         "keywords": ", ".join(k for k in keywords if k),
         "creator": "PDF-Notes",
     }
+
+
+def selected_parts(parts: Sequence["Part"], skip_copies: bool) -> List["Part"]:
+    """Die zu exportierenden Stimmen eines Stücks (mit ``skip_copies`` ohne Kopien)."""
+    return [p for p in parts if p.copy_number == 1] if skip_copies else list(parts)
+
+
+@dataclass
+class PartTarget:
+    """Zieldateien einer Stimme: eine PDF, bei PNG je Seite eine Datei."""
+
+    part: "Part"
+    paths: List[Path]
+    result: Optional["DocumentResult"] = None  # Stück der Stimme (Schlüssel für die Übersicht)
+
+
+def part_targets(result: "DocumentResult", parts: Sequence["Part"], root: Path, naming: Naming,
+                 export_format: str, group_by_instrument: bool, used: set) -> List[PartTarget]:
+    """Dateipfade der Stimmen eines Stücks unterhalb von ``root``. Planer und Schreiber nutzen genau diese
+    Funktion, damit geplante und geschriebene Dateien nie auseinanderlaufen."""
+    png = str(export_format).lower() == "png"
+    targets: List[PartTarget] = []
+    for part in parts:
+        folder = root
+        if group_by_instrument and part.folder:
+            folder = root / (sanitize(instrument_name(part.folder, naming)) or part.folder)
+        name = part_filename(result.title, part, naming, result.composer)
+        if png:
+            count = len(part.pages)
+            paths = [unique_path(folder / f"{name}{f' - Seite {k}' if count > 1 else ''}.png", used)
+                     for k in range(1, count + 1)]
+        else:
+            paths = [unique_path(folder / f"{name}.pdf", used)]
+        targets.append(PartTarget(part, paths))
+    return targets
 
 
 def export_document(
@@ -258,8 +313,7 @@ def export_document(
     naming = naming or Naming()
     used = used if used is not None else set()
     _, parts = result.assemble()
-    if skip_copies:
-        parts = [p for p in parts if p.copy_number == 1]
+    parts = selected_parts(parts, skip_copies)
     root = export_root(export_dir, result.title, group_by_title)
     root.mkdir(parents=True, exist_ok=True)
     png = str(export_format).lower() == "png"
@@ -269,26 +323,17 @@ def export_document(
     try:
         if tablet:  # alle Seiten des Stücks auf einmal: verteilt sich besser auf die Kerne als je Stimme
             tablet.prepare(document, [result.scans[i] for part in parts for i in part.pages])
-        for part in parts:
-            folder = root
-            if group_by_instrument and part.folder:
-                folder = root / (sanitize(instrument_name(part.folder, naming)) or part.folder)
-            folder.mkdir(parents=True, exist_ok=True)
-            name = part_filename(result.title, part, naming, result.composer)
+        for target in part_targets(result, parts, root, naming, export_format, group_by_instrument, used):
+            part = target.part
+            target.paths[0].parent.mkdir(parents=True, exist_ok=True)
             units = [result.scans[i] for i in part.pages]
-            paths: List[Path] = []
             if png:
-                for k, unit in enumerate(units, start=1):
-                    suffix = f" - Seite {k}" if len(units) > 1 else ""
-                    path = unique_path(folder / f"{name}{suffix}.png", used)
+                for unit, path in zip(units, target.paths):
                     export_unit_as_png(document, unit, path, optimize, tablet)
-                    paths.append(path)
             else:
-                path = unique_path(folder / f"{name}.pdf", used)
                 meta = part_metadata(result.title, result.composer, part, naming) if metadata else None
-                export_units_as_pdf(document, units, path, meta, optimize, tablet)
-                paths.append(path)
-            exported.append(ExportedPart(result.title, part, paths))
+                export_units_as_pdf(document, units, target.paths[0], meta, optimize, tablet)
+            exported.append(ExportedPart(result.title, part, target.paths, result))
     finally:
         document.close()
     return exported

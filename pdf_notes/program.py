@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .export import TabletPages, append_units, unique_path
 from .instruments import CATALOG, PartLabel
@@ -90,9 +90,13 @@ def _score(spec: PartSpec, label: PartLabel) -> int:
     return score
 
 
-def select_part(result: "DocumentResult", spec: PartSpec) -> Optional["Part"]:
-    """Die am besten passende Stimme dieses Stücks (ohne Kopien), oder None."""
-    _, parts = result.assemble()
+def select_part(result: "DocumentResult", spec: PartSpec,
+                parts: Optional[Sequence["Part"]] = None) -> Optional["Part"]:
+    """Die am besten passende Stimme dieses Stücks (ohne Kopien), oder None.
+
+    ``parts`` (Ergebnis von ``result.assemble()``) spart das erneute Zusammensetzen bei vielen Abfragen."""
+    if parts is None:
+        _, parts = result.assemble()
     wanted = spec.label()
     candidates = [p for p in parts if p.copy_number == 1 and p.label is not None and compatible(wanted, p.label)]
     if not candidates:
@@ -157,6 +161,12 @@ class _Documents:
             if units:
                 self.tablet.prepare(self.get(result), units)
 
+    def release(self, result: "DocumentResult") -> None:
+        """Ein Stück schließen, sobald es nicht mehr gebraucht wird (spart Speicher bei vielen Stücken)."""
+        document = self._open.pop(id(result), None)
+        if document is not None:
+            document.close()
+
     def close(self) -> None:
         for document in self._open.values():
             document.close()
@@ -171,39 +181,71 @@ class BookResult:
     missing: List[str]
 
 
+def book_contents(results: Sequence["DocumentResult"], specs: Sequence[PartSpec],
+                  parts_of: Optional[Callable[["DocumentResult"], Sequence["Part"]]] = None,
+                  ) -> Tuple[List[Tuple["DocumentResult", List["Part"]]], List[str]]:
+    """Welche Stimmen kommen aus welchem Stück in die Mappe (Programmreihenfolge), und welche Stücke fehlen?"""
+    entries, missing = [], []
+    for result in results:
+        available = parts_of(result) if parts_of else None
+        parts: List["Part"] = []
+        for spec in specs:
+            part = select_part(result, spec, available)
+            if part is not None and all(part is not p for p in parts):
+                parts.append(part)
+        if parts:
+            entries.append((result, parts))
+        else:
+            missing.append(result.title)
+    return entries, missing
+
+
+def book_subject(specs: Sequence[PartSpec], naming: Naming) -> str:
+    return " / ".join(spec.display(naming) for spec in specs)
+
+
+def book_metadata(program_name: str, subject: str) -> dict:
+    return {"title": f"{program_name} – {subject}", "subject": subject, "creator": "PDF-Notes"}
+
+
+def write_book_file(path: Path, entries: Sequence[Tuple["DocumentResult", Sequence[Sequence[int]]]], metadata: dict,
+                    documents: _Documents, optimize: bool = False) -> None:
+    """Schreibt eine Mappe: je Stück ein Lesezeichen, dann die Seiten (Scan-Indizes) der Stimmen."""
+    import fitz  # type: ignore
+
+    book = fitz.open()
+    toc = []
+    for result, page_groups in entries:
+        toc.append([1, result.title, len(book) + 1])
+        for pages in page_groups:
+            append_units(book, documents.get(result), [result.scans[i] for i in pages], optimize, documents.tablet)
+    if len(book):
+        book.set_toc(toc)
+        book.set_metadata({**book.metadata, **metadata})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        book.save(path, garbage=3, deflate=True)
+    book.close()
+
+
 def write_book(results: Sequence["DocumentResult"], specs: Sequence[PartSpec], path: Path, program_name: str,
                documents: _Documents, naming: Naming, optimize: bool = False, subject: str = "") -> BookResult:
     """Eine PDF mit den Stimmen ``specs`` aus allen Stücken (Programmreihenfolge), Lesezeichen pro Stück.
 
     Mehrere ``specs`` für einen Musiker, der z. B. Flügelhorn und Trompete spielt.
     """
-    import fitz  # type: ignore
+    entries, missing = book_contents(results, specs)
+    subject = subject or book_subject(specs, naming)
+    write_book_file(path, [(result, [p.pages for p in parts]) for result, parts in entries],
+                    book_metadata(program_name, subject), documents, optimize)
+    return BookResult(path, specs[0], [result.title for result, _ in entries], missing)
 
-    book = fitz.open()
-    toc, included, missing = [], [], []
-    for result in results:
-        parts = []
-        for spec in specs:
-            part = select_part(result, spec)
-            if part is not None and all(part is not p for p in parts):
-                parts.append(part)
-        if not parts:
-            missing.append(result.title)
-            continue
-        toc.append([1, result.title, len(book) + 1])
-        for part in parts:
-            append_units(book, documents.get(result), [result.scans[i] for i in part.pages], optimize,
-                         documents.tablet)
-        included.append(result.title)
-    subject = subject or " / ".join(spec.display(naming) for spec in specs)
-    if len(book):
-        book.set_toc(toc)
-        book.set_metadata({**book.metadata, "title": f"{program_name} – {subject}", "subject": subject,
-                           "creator": "PDF-Notes"})
-        path.parent.mkdir(parents=True, exist_ok=True)
-        book.save(path, garbage=3, deflate=True)
-    book.close()
-    return BookResult(path, specs[0], included, missing)
+
+def book_paths(folder: Path, program_name: str, specs: Sequence[PartSpec], naming: Naming,
+               used: Optional[set] = None) -> List[Tuple[PartSpec, Path]]:
+    """Dateipfade der Mappen pro Stimme (Doppelte bekommen " (2)")."""
+    used = used if used is not None else set()
+    return [(spec, unique_path(folder / f"{sanitize(program_name)} - {sanitize(spec.display(naming))}.pdf", used))
+            for spec in specs]
 
 
 def write_books(results: Sequence["DocumentResult"], export_dir: Path, program_name: str,
@@ -211,17 +253,14 @@ def write_books(results: Sequence["DocumentResult"], export_dir: Path, program_n
                 specs: Optional[Sequence[PartSpec]] = None) -> List[BookResult]:
     """Eine Mappe pro Stimme des Programms im Unterordner "Mappen"."""
     naming = naming or Naming()
-    folder = export_dir / "Mappen"
-    used: set = set()
     documents = _Documents()
     specs = specs if specs is not None else program_specs(results)
     try:
         if optimize:
             documents.prepare_tablet(results, specs)
         return [
-            write_book(results, [spec], unique_path(folder / f"{sanitize(program_name)} - {sanitize(spec.display(naming))}.pdf",
-                                                    used), program_name, documents, naming, optimize)
-            for spec in specs
+            write_book(results, [spec], path, program_name, documents, naming, optimize)
+            for spec, path in book_paths(export_dir / "Mappen", program_name, specs, naming)
         ]
     finally:
         documents.close()
@@ -235,6 +274,49 @@ def group_by_name(musicians: Sequence[Musician]) -> Dict[str, List[Musician]]:
     return groups
 
 
+@dataclass
+class MusicianItem:
+    """Ein Schritt der Musikerordner: ``kind`` ist "part" (Stimme), "missing" (keine passende Stimme) oder "book"."""
+
+    kind: str
+    name: str
+    path: Optional[Path] = None
+    result: Optional["DocumentResult"] = None
+    musician: Optional[Musician] = None
+    part: Optional["Part"] = None
+    rows: Sequence[Musician] = ()
+
+
+def musician_items(results: Sequence["DocumentResult"], musicians: Sequence[Musician], export_dir: Path,
+                   naming: Naming, program_name: str = "", with_book: bool = False,
+                   parts_of: Optional[Callable[["DocumentResult"], Sequence["Part"]]] = None) -> Iterator[MusicianItem]:
+    """Reihenfolge, Auswahl und Pfade der Musikerordner. Gemeinsame Grundlage von Schreiber und Planer."""
+    used: set = set()
+    for name, rows in group_by_name(musicians).items():
+        folder = export_dir / "Musiker" / (sanitize(name) or "Unbenannt")
+        for result in results:
+            written: List["Part"] = []
+            available = parts_of(result) if parts_of else None
+            for musician in rows:
+                part = select_part(result, musician.spec, available)
+                if part is None:
+                    yield MusicianItem("missing", name, result=result, musician=musician)
+                    continue
+                if any(part is p for p in written):
+                    continue  # zwei Zeilen, dieselbe Stimme (z. B. "1.+2.")
+                written.append(part)
+                path = unique_path(folder / f"{part_filename(result.title, part, naming, result.composer)}.pdf", used)
+                yield MusicianItem("part", name, path, result, musician, part)
+        if with_book and program_name:
+            yield MusicianItem("book", name, unique_path(folder / f"{sanitize(program_name)} - {sanitize(name)}.pdf",
+                                                         used), rows=rows)
+
+
+def musician_part_metadata(result: "DocumentResult", musician: Musician, naming: Naming) -> dict:
+    return {"title": result.title, "author": result.composer, "subject": musician.spec.display(naming),
+            "creator": "PDF-Notes"}
+
+
 def write_musician_folders(results: Sequence["DocumentResult"], musicians: Sequence[Musician], export_dir: Path,
                            naming: Optional[Naming] = None, optimize: bool = False,
                            program_name: str = "", with_book: bool = False) -> List[Tuple[Musician, str]]:
@@ -244,36 +326,24 @@ def write_musician_folders(results: Sequence["DocumentResult"], musicians: Seque
     naming = naming or Naming()
     missing: List[Tuple[Musician, str]] = []
     documents = _Documents()
-    used: set = set()
     try:
         if optimize:
             documents.prepare_tablet(results, [m.spec for m in musicians])
-        for name, rows in group_by_name(musicians).items():
-            folder = export_dir / "Musiker" / (sanitize(name) or "Unbenannt")
-            for result in results:
-                written = []
-                for musician in rows:
-                    part = select_part(result, musician.spec)
-                    if part is None:
-                        missing.append((musician, result.title))
-                        continue
-                    if any(part is p for p in written):
-                        continue  # zwei Zeilen, dieselbe Stimme (z. B. "1.+2.")
-                    written.append(part)
-                    path = unique_path(folder / f"{part_filename(result.title, part, naming, result.composer)}.pdf",
-                                       used)
-                    folder.mkdir(parents=True, exist_ok=True)
-                    document = fitz.open()
-                    append_units(document, documents.get(result), [result.scans[i] for i in part.pages], optimize,
-                                 documents.tablet)
-                    document.set_metadata({**document.metadata, "title": result.title, "author": result.composer,
-                                           "subject": musician.spec.display(naming), "creator": "PDF-Notes"})
-                    document.save(path, garbage=3, deflate=True)
-                    document.close()
-            if with_book and program_name:
-                book_path = unique_path(folder / f"{sanitize(program_name)} - {sanitize(name)}.pdf", used)
-                write_book(results, [m.spec for m in rows], book_path, program_name, documents, naming, optimize,
-                           subject=name)
+        for item in musician_items(results, musicians, export_dir, naming, program_name, with_book):
+            if item.kind == "missing":
+                missing.append((item.musician, item.result.title))
+            elif item.kind == "part":
+                item.path.parent.mkdir(parents=True, exist_ok=True)
+                document = fitz.open()
+                append_units(document, documents.get(item.result), [item.result.scans[i] for i in item.part.pages],
+                             optimize, documents.tablet)
+                document.set_metadata({**document.metadata,
+                                       **musician_part_metadata(item.result, item.musician, naming)})
+                document.save(item.path, garbage=3, deflate=True)
+                document.close()
+            else:
+                write_book(results, [m.spec for m in item.rows], item.path, program_name, documents, naming,
+                           optimize, subject=item.name)
     finally:
         documents.close()
     return missing

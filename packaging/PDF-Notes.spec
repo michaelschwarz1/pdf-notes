@@ -22,13 +22,30 @@ def keep(entry):
     return not any(part in entry[0] for part in EXCLUDED_PATH_PARTS)
 
 
+def tkdnd_datas():
+    """Drag & Drop: tkinterdnd2 bringt keinen PyInstaller-Hook mit, die tkdnd-Bibliothek muss mit."""
+    from importlib.metadata import distribution
+
+    import tkinterdnd2
+
+    package = os.path.dirname(tkinterdnd2.__file__)
+    entries = [(os.path.join(package, "tkdnd", "win-x64"), os.path.join("tkinterdnd2", "tkdnd", "win-x64"))]
+    for file in distribution("tkinterdnd2").files or []:
+        if file.name.upper().startswith("LICENSE"):
+            entries.append((str(file.locate()), "tkinterdnd2"))
+    return entries
+
+
 a = Analysis(  # noqa: F821
     [os.path.join(SPECPATH, "launcher.py")],  # noqa: F821
     pathex=[ROOT],
     datas=[
         (os.path.join(VENDOR, "tesseract"), "tesseract"),
         (os.path.join(VENDOR, "tessdata"), "tessdata"),
+        (os.path.join(ROOT, "pdf_notes", "assets"), os.path.join("pdf_notes", "assets")),  # Schriften, Logo
+        *tkdnd_datas(),
     ],
+    hiddenimports=["tkinterdnd2"],
     excludes=EXCLUDED_MODULES,
 )
 a.datas = [entry for entry in a.datas if keep(entry)]
@@ -43,5 +60,6 @@ exe = EXE(  # noqa: F821
     [],
     name="PDF-Notes",
     console=False,
+    icon=os.path.join(ROOT, "pdf_notes", "assets", "brand", "signet.ico"),
     upx=False,
 )

@@ -70,6 +70,30 @@ Offen: Ob forScore/MobileSheets die Metadaten-Felder genau so übernehmen, ist n
 | **Ordner überwachen** | Neue PDFs in einem OneDrive-Ordner automatisch verarbeiten | M |
 | **Web-App** | Nutzung im Browser ohne Installation; Kern bleibt gleich, braucht Server und Login | L |
 
+## Phase 6 – Capellio Extract: Oberfläche im Capellio-Design
+
+Begonnen am 30.11.2026: neues Design (Inter, Capellio-Farben, hell/dunkel), drei Schritte Noten → Prüfen → Export,
+Besetzung und Einstellungen als Seitenpanels.
+
+| Funktion | Nutzen | Aufwand |
+|---|---|---|
+| **Aktionsleiste unten** | In jedem Schritt steht die Hauptaktion („Weiter“, „Exportieren“) an derselben Stelle, in Messing auf dunkler Leiste | S |
+| **Klickbare Statusangaben** | Ein Klick auf „⚠ 2“ oder „1 fehlt“ zeigt sofort die betroffene Seite bzw. Stimme | S |
+| **Prüfen als Kontrolle** | Filter (Alle / Zu prüfen / Erkannt), Suche, Stück für Stück blättern, Stück-Informationen; sichtbar, wenn nichts zu tun ist | M |
+| **Exportvorschau** | Vor dem Export sehen, welche Dateien in welchen Ordnern entstehen, wer welche Stimmen bekommt und welche Metadaten geschrieben werden; Grundlage: Export erst planen, dann schreiben | M |
+| **Seiten drehen** | In „Prüfen“ eine Seite um 90°/180° drehen, wenn die automatische Drehungserkennung (Phase 2) danebenliegt; die Drehung wird als Korrektur gemerkt, neu gelesen und im Export übernommen | S–M |
+| **Drag & Drop** ✅ | Dateien und Ordner ins Fenster ziehen, in jedem Schritt (`tkinterdnd2` 0.4.3, tkdnd im Build enthalten); während Analyse/Export abgelehnt | S |
+
+## Später (ferne Zukunft)
+
+| Funktion | Anmerkung |
+|---|---|
+| **Tastenkürzel** | Seiten mit ↑/↓ wählen, Enter übernimmt, Leertaste vergrößert die Vorschau; Kürzel in der Fußleiste anzeigen |
+| **Sammelbearbeitung** | Mehrere Seiten markieren und gemeinsam als Folgeseite, ignoriert oder einem Instrument zuordnen |
+| **Bearbeiter** | Neben dem Komponisten erkennen, anzeigen und in die PDF-Metadaten schreiben |
+| **Scharfe Darstellung bei Windows-Skalierung** | App als DPI-bewusst anmelden; Abstände und Bilder müssen dann mitskalieren |
+| **Exportgröße schätzen** | „ca. 18 MB“ vor dem Export; schwierig, weil die Tablet-Optimierung die Größe stark verändert |
+
 ## Empfohlene Reihenfolge
 
 1. Phase 1 komplett: Sie löst die drängendsten Probleme (Vorschau, unbekannte Seiten) und schafft die Oberfläche, in die die meisten späteren Funktionen eingebaut werden.

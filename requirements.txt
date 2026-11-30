@@ -2,3 +2,4 @@ pymupdf>=1.24.0
 pillow>=10.0.0
 pytesseract>=0.3.10
 pillow-heif>=0.18
+tkinterdnd2==0.4.3  # Drag & Drop; feste Version, weil die tkdnd-Binärdateien in die .exe gepackt werden

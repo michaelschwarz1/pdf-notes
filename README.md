@@ -23,7 +23,8 @@ python -m pdf_notes
 Die App hat vier Reiter:
 
 **1. Dateien & Analyse**
-- Dateien oder ganze Ordner hinzufügen (optional mit Unterordnern). Die Liste lässt sich per Klick
+- Dateien oder ganze Ordner hinzufügen (optional mit Unterordnern) – über die Buttons oder per Drag & Drop
+  aus dem Explorer an eine beliebige Stelle im Fenster (`tkinterdnd2`). Die Liste lässt sich per Klick
   an- und abwählen („Alle"/„Keine", Leertaste für markierte Zeilen). Analysiert werden nur die
   angehakten Stücke. Ein Fehler in einer Datei bricht den Stapel nicht ab.
 - **Eingabe:** PDFs oder Bilder (JPG, PNG, TIFF auch mehrseitig, BMP, WebP, HEIC vom iPhone).
